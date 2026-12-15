@@ -241,7 +241,7 @@ def test_datasets(client, call):
     found = call("operator", "GET", "/datasets/mvtec_ad/images",
                  params={"category": "bottle", "label": "anomaly", "defect_type": "wick,spot (a)"})
     assert found["total"] == 1 and found["items"][0]["filename"] == "0.png"
-    assert call("operator", "GET", "/datasets/mvtec_ad/images?offset=50")["items"] == []
+    assert call("operator", "GET", "/datasets/mvtec_ad/images?offset=50") == {"items": [], "total": 3}
     call("operator", "GET", "/datasets/mvtec_ad/images?category=a.b", 422)
 
     path = f"/api/v1/dataset-images/{found['items'][0]['id']}/file"

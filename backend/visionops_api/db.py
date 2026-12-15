@@ -15,13 +15,13 @@ class Database:
             base_url=rest_url.rstrip("/") + "/", headers={"apikey": secret_key}, timeout=20
         )
 
-    def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
+    def _request(self, method: str, path: str, accept: tuple = (), **kwargs) -> httpx.Response:
         try:
             response = self._client.request(method, path, **kwargs)
         except httpx.HTTPError as error:
             log.error("Database unreachable: %s", type(error).__name__)
             raise Problem(503, "database_unavailable", "The database could not be reached. Try again.") from None
-        if response.is_success:
+        if response.is_success or response.status_code in accept:
             return response
         try:
             detail = response.json()
@@ -46,8 +46,9 @@ class Database:
 
     def page(self, table: str, **params) -> dict:
         """One page of rows, plus how many match in total."""
-        response = self._request("GET", table, params=params, headers={"Prefer": "count=exact"})
-        return {"items": response.json(), "total": int(response.headers["content-range"].rpartition("/")[2])}
+        # Asking for a page past the end gives status 416, which just means no rows.
+        response = self._request("GET", table, accept=(416,), params=params, headers={"Prefer": "count=exact"})
+        return {"items": response.json() if response.is_success else [], "total": int(response.headers["content-range"].rpartition("/")[2])}
 
     def one(self, table: str, what: str, **params) -> dict:
         rows = self.select(table, limit=1, **params)
