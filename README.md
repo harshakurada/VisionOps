@@ -9,8 +9,9 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Part | State |
 | --- | --- |
 | Architecture | Done: [docs/architecture.md](docs/architecture.md) |
-| Frontend, 12 screens | Working prototype with labelled sample data |
+| Frontend, 13 screens | Working prototype with labelled sample data |
 | Backend API, database, login | Built and tested. Setup steps: [docs/setup.md](docs/setup.md) |
+| Datasets (MVTec AD, VisA) | Pipeline and Datasets page built: [docs/datasets.md](docs/datasets.md) |
 | Anomaly detection model | Not built yet. No model results exist so far. |
 | RAG assistant, agent, automation | Not built yet |
 
@@ -45,7 +46,9 @@ frontend/visionops/
   data/api.py                 API client
 backend/modal_app.py          runs the API on Modal
 backend/visionops_api/        login checks, routes, database access
-database/migrations/          database setup script
+backend/data_app.py           prepares the datasets on Modal
+backend/visionops_data/       dataset index, checks, preprocessing, report
+database/migrations/          database setup scripts, run in number order
 tests/                        automated tests
 docs/                         architecture, API contract, decisions, diary
 ```
@@ -54,7 +57,7 @@ Screens never call a service directly. They ask `get_provider()`, so connecting 
 
 ## Tests
 
-GitHub Actions runs the tests on every push. The backend tests need Postgres and PostgREST, which the workflow starts. The frontend tests open all 12 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
+GitHub Actions runs the tests on every push. The backend tests need Postgres and PostgREST, which the workflow starts. The frontend tests open all 13 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
 
 ```
 pip install -r frontend/requirements.txt pytest

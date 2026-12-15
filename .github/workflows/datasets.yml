@@ -1,0 +1,46 @@
+# Downloads and checks the public datasets inside Modal, then saves the report to docs/.
+name: Prepare datasets
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [backend/data_app.py, backend/visionops_data/*.py, .github/workflows/datasets.yml]
+
+permissions:
+  contents: write  # only to save the generated report
+
+concurrency: datasets
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      COLUMNS: 200
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q modal==1.7.0 numpy==2.5.2 pillow==12.3.0
+      - name: Prepare inside Modal
+        shell: bash
+        working-directory: backend
+        run: set -o pipefail; modal run data_app.py 2>&1 | tee ../out.txt
+      - name: Save the report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          git diff --cached --quiet && exit 0
+          git commit -qm "Update the dataset inspection report"
+          git pull -q --rebase && git push -q
+      - if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          text = re.sub(r"\x1b\[[0-9;]*m", "", pathlib.Path("out.txt").read_text(errors="replace"))[-3500:]
+          print("::error::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          PY

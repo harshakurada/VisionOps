@@ -41,8 +41,8 @@ def button(app: AppTest, text: str):
     return next(b for b in app.button if b.label == text)
 
 
-def test_there_are_twelve_views():
-    assert len(VIEWS) == 12
+def test_there_are_thirteen_views():
+    assert len(VIEWS) == 13
 
 
 @pytest.mark.parametrize("state", PREVIEW_STATES)
@@ -50,7 +50,7 @@ def test_there_are_twelve_views():
 def test_view_renders_in_every_state(view, state):
     app = open_view(view, state)
     assert len(app.title) == 1
-    if view != "research":
+    if view not in ("research", "datasets"):  # these never show sample records
         assert any("Sample data" in i.value for i in app.info)
 
 
@@ -72,7 +72,7 @@ def test_dashboard_numbers_match_the_records():
 
 def test_sample_mode_has_no_metrics_and_no_fake_ai():
     provider = SampleProvider(SampleStore())
-    assert provider.experiments() == []
+    assert provider.experiments() == [] and provider.datasets() == []
     assert all(r["heatmap_url"] is None for r in provider.inspections())
     for action in (provider.ask, provider.inspect_image, provider.inspect_video,
                    provider.upload_document, provider.start_agent_run):
@@ -208,3 +208,48 @@ def test_sign_in(monkeypatch):
     assert auth.sign_in("a@b.test", "pw", httpx.MockTransport(accepted))["access_token"] == "t"
     with pytest.raises(ApiError, match="Sign-in failed"):
         auth.sign_in("a@b.test", "pw", httpx.MockTransport(lambda r: httpx.Response(400, json={})))
+
+
+# Datasets page -------------------------------------------------------------
+
+def dataset_reply(request: httpx.Request) -> httpx.Response:
+    """A stand-in backend with one small made-up dataset, used only by these tests."""
+    path = request.url.path.removeprefix("/api/v1/")
+    if path.endswith("/file"):
+        picture = io.BytesIO()
+        Image.new("RGB", (64, 64), "grey").save(picture, "JPEG")
+        return httpx.Response(200, content=picture.getvalue())
+    if path == "datasets":
+        return httpx.Response(200, json={"items": [{
+            "id": "mvtec_ad", "name": "MVTec AD", "license": "L", "license_url": "https://l.test",
+            "source_url": "https://s.test", "citation": "C", "summary": {
+                "images": 4, "categories": 1, "masks": 1, "problems": {"mask is empty": 1},
+                "duplicates": {"groups": 0, "extra": 0, "train_and_test": 0, "label_conflicts": 0}}}]})
+    if path.endswith("/stats"):
+        return httpx.Response(200, json={"items": [
+            {"category": "bottle", "split": "train", "label": "normal", "defect_type": None, "images": 2},
+            {"category": "bottle", "split": "test", "label": "normal", "defect_type": None, "images": 1},
+            {"category": "bottle", "split": "test", "label": "anomaly", "defect_type": "crack", "images": 1}]})
+    kind = request.url.params.get("label") or "anomaly"
+    return httpx.Response(200, json={"total": 1, "items": [{
+        "id": 1, "category": "bottle", "path": "bottle/0.png", "filename": "0.png", "split": "test", "label": kind,
+        "defect_type": "crack" if kind == "anomaly" else None, "mask_share": 0.01, "width": 64, "height": 64,
+        "bytes": 10, "sha256": "abc", "problems": []}]})
+
+
+@pytest.mark.parametrize("tab", ["Samples", "Browse images", "Statistics", "About and checks"])
+def test_datasets_page_with_a_backend(monkeypatch, tab):
+    monkeypatch.setenv("VISIONOPS_API_URL", "https://api.test/api/v1")
+    original = ApiProvider.__init__
+    monkeypatch.setattr(ApiProvider, "__init__", lambda self, url, token=None: original(
+        self, url, token, httpx.MockTransport(dataset_reply)))
+    app = AppTest.from_file(str(FRONTEND / "views/datasets.py"), default_timeout=60)
+    app.session_state["access_token"] = "t"
+    app.run()
+    app.segmented_control[1].set_value(tab).run()
+    assert not app.exception, app.exception
+    assert button(app, "Load VisA records")
+    assert app.metric[0].value == "4"
+    shown = [s.value for s in app.subheader]
+    assert {"Samples": "Defective", "Browse images": "0.png", "Statistics": "Images in each category",
+            "About and checks": "Quality checks"}[tab] in shown

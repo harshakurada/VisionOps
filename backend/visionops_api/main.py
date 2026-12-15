@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from .auth import TokenVerifier
+from .dataset_routes import router as dataset_router
 from .db import Database
 from .errors import Problem
 from .routes import router
@@ -27,11 +28,13 @@ def _reply(request: Request, status: int, code: str, message: str) -> JSONRespon
     return JSONResponse({"error": error}, status_code=status, headers={"X-Request-ID": request_id or ""})
 
 
-def create_app(db=None, verifier=None) -> FastAPI:
+def create_app(db=None, verifier=None, datasets=None) -> FastAPI:
     app = FastAPI(title="VisionOps AI", docs_url="/api/v1/docs", redoc_url=None,
                   openapi_url="/api/v1/openapi.json")
     app.state.db = db or Database(setting("SUPABASE_URL").rstrip("/") + "/rest/v1", setting("SUPABASE_SECRET_KEY"))
     app.state.verifier = verifier or TokenVerifier(setting("SUPABASE_URL"))
+
+    app.state.datasets = datasets
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
@@ -60,4 +63,5 @@ def create_app(db=None, verifier=None) -> FastAPI:
         return _reply(request, error.status_code, "http_error", str(error.detail))
 
     app.include_router(router, prefix="/api/v1")
+    app.include_router(dataset_router, prefix="/api/v1")
     return app

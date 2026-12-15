@@ -25,9 +25,12 @@ PAGES = {
         ("agents", "Agent Control Center", "account_tree"),
         ("automation", "Automation Center", "bolt"),
     ],
+    "Research": [
+        ("datasets", "Datasets", "photo_library"),
+        ("research", "Analytics and Research", "monitoring"),
+    ],
     "Operations": [
         ("incidents", "Incident Management", "build"),
-        ("research", "Analytics and Research", "monitoring"),
         ("audit", "Audit Logs", "history"),
     ],
 }

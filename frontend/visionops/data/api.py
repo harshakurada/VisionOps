@@ -18,7 +18,7 @@ class ApiProvider:
             "transport": transport,
         }
 
-    def _send(self, method: str, path: str, **kwargs):
+    def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
         try:
             with httpx.Client(**self._options) as client:
                 response = client.request(method, path, **kwargs)
@@ -26,17 +26,25 @@ class ApiProvider:
             raise ApiError("The server took too long to answer. It may be starting up, so try again.") from None
         except httpx.HTTPError:
             raise ApiError("The server could not be reached. Check your connection and try again.") from None
-        try:
-            body = response.json() if response.content else {}
-        except ValueError:
-            raise ApiError(UNREADABLE) from None
         if response.is_error:
+            try:
+                body = response.json()
+            except ValueError:
+                raise ApiError(UNREADABLE) from None
             error = body.get("error") if isinstance(body, dict) else None
             error = error if isinstance(error, dict) else {}
             raise ApiError(
                 error.get("message", f"The request failed (status {response.status_code})."),
                 error.get("request_id"),
             )
+        return response
+
+    def _send(self, method: str, path: str, **kwargs):
+        response = self._request(method, path, **kwargs)
+        try:
+            body = response.json() if response.content else {}
+        except ValueError:
+            raise ApiError(UNREADABLE) from None
         if not isinstance(body, dict):
             raise ApiError(UNREADABLE)
         return body
@@ -87,7 +95,24 @@ class ApiProvider:
     def audit_logs(self):
         return self._items("audit-logs")
 
+    def datasets(self):
+        return self._items("datasets")
+
+    def dataset_stats(self, dataset_id):
+        return self._items(f"datasets/{dataset_id}/stats")
+
+    def dataset_images(self, dataset_id, limit=25, offset=0, **filters):
+        """One page of image records, as {"items": [...], "total": n}."""
+        params = {"limit": limit, "offset": offset, **{k: v for k, v in filters.items() if v}}
+        return self._send("GET", f"datasets/{dataset_id}/images", params=params)
+
+    def dataset_picture(self, image_id, view="original", size=512) -> bytes:
+        return self._request("GET", f"dataset-images/{image_id}/file", params={"view": view, "size": size}).content
+
     # Writes
+    def load_dataset(self, dataset_id):
+        return self._send("POST", f"datasets/{dataset_id}/load")
+
     def create_asset(self, payload):
         return self._send("POST", "assets", json=payload)
 

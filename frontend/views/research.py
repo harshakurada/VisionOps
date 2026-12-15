@@ -11,8 +11,8 @@ METRICS = {
 }
 ACCURACY = "Image and pixel AUROC, AUPRO, AP, F1, latency"
 PLAN = [
-    ("Anomaly detection", "PaDiM baseline on MVTec AD", ACCURACY, "Module 2"),
-    ("Anomaly detection", "PatchCore on MVTec AD", ACCURACY, "Module 2"),
+    ("Anomaly detection", "PaDiM baseline on MVTec AD", ACCURACY, "Module 3"),
+    ("Anomaly detection", "PatchCore on MVTec AD", ACCURACY, "Module 3"),
     ("Anomaly detection", "PatchCore on VisA", ACCURACY, "Module 10"),
     ("Ablation", "Backbone, layers, memory size, resolution on MVTec AD", "Change against PatchCore", "Module 10"),
     ("Retrieval and answers", "Keyword, vector and combined search", "Recall@5, MRR, citations", "Module 5"),
@@ -44,10 +44,3 @@ else:
 section("Experiment plan", "What will be measured, and in which module.")
 table([dict(zip(("area", "experiment", "measures", "module"), row)) for row in PLAN],
       {"area": "Area", "experiment": "Experiment", "measures": "Measures", "module": "Planned in"}, "plan")
-
-section("Datasets")
-table([
-    {"name": "MVTec AD", "content": "15 object and texture categories",
-     "license": "CC BY-NC-SA 4.0 (non-commercial)"},
-    {"name": "VisA", "content": "12 objects, 10,821 images", "license": "CC BY 4.0"},
-], {"name": "Dataset", "content": "Contents", "license": "License"}, "datasets")

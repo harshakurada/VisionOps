@@ -17,6 +17,14 @@ CATEGORIES = {
              "pcb3", "pcb4", "pipe_fryum"],
 }
 
+# What the publishers state. The measured numbers come from the backend.
+DATASETS = [
+    {"id": "mvtec_ad", "name": "MVTec AD", "content": "5,354 images, 15 objects and textures",
+     "license": "CC BY-NC-SA 4.0 (non-commercial)", "link": "https://www.mvtec.com/company/research/datasets/mvtec-ad"},
+    {"id": "visa", "name": "VisA", "content": "10,821 images, 12 objects",
+     "license": "CC BY 4.0", "link": "https://github.com/amazon-science/spot-diff"},
+]
+
 SEVERITIES = ["low", "medium", "high", "critical"]
 INCIDENT_STATUSES = ["open", "scheduled", "in_progress", "resolved"]
 STATUS_LABELS = {"scheduled": "Maintenance scheduled"}

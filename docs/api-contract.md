@@ -29,11 +29,17 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured `image_auroc`, `image_ap`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `pixel_ap` |
 | `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` |
 
+| `GET /datasets` | `id`, `name`, `license`, `license_url`, `source_url`, `citation`, `summary`, `prepared_at` |
+| `GET /datasets/{id}/stats` | `category`, `split`, `label`, `defect_type`, `images` |
+| `GET /datasets/{id}/images` | `total`, and per image `id`, `category`, `path`, `filename`, `split`, `official_split`, `label`, `defect_type`, `mask_share`, `width`, `height`, `bytes`, `sha256`, `problems`. Filters: `category`, `split`, `label`, `defect_type`, `limit`, `offset` |
+| `GET /dataset-images/{id}/file` | A JPEG. `view` is `original`, `mask` or `overlay`; `size` is the longest side |
+
 ## Writes
 
 | Endpoint | Sends |
 | --- | --- |
 | `POST /assets` | `name`, `category`, `location` (admin) |
+| `POST /datasets/{id}/load` | nothing (admin). Copies the pipeline's records into the database. |
 | `POST /incidents` | `title`, `asset_id`, `severity`, `description` |
 | `PATCH /incidents/{id}` | `status`, `severity`, `assignee` |
 | `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason` |

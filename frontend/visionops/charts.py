@@ -76,6 +76,22 @@ def anomalies_by_machine(rows: list[dict], key: str) -> None:
     _ranked_bars(counts.index, counts.tolist(), key)
 
 
+def images_by_category(frame: pd.DataFrame, key: str) -> None:
+    """Normal and defective images per dataset category, as stacked horizontal bars."""
+    t = tokens()
+    fig = go.Figure()
+    for field, name, color in [("normal", "Normal", t["series"][0]), ("anomaly", "Defective", t["series"][1])]:
+        fig.add_bar(
+            y=frame["category"], x=frame[field], name=name, orientation="h", width=0.6,
+            marker=dict(color=color, line=dict(color=t["surface"], width=1)),
+            hovertemplate="%{x} " + name.lower() + "<extra></extra>",
+        )
+    fig.update_layout(barmode="stack", hovermode="y unified")
+    fig.update_xaxes(rangemode="tozero", nticks=6, tickformat="d")
+    fig.update_yaxes(showgrid=False, autorange="reversed")
+    _show(fig, key, 28 * len(frame) + 70)
+
+
 def experiment_metric(rows: list[dict], metric: str, key: str) -> None:
     """Mean of one measured metric per method. Only called with imported results."""
     means = pd.DataFrame(rows).groupby("method")[metric].mean().sort_values()

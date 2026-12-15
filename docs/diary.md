@@ -17,3 +17,9 @@
 - Added an "Add machine" option to the app, because a new database starts empty.
 - Tested the API in GitHub Actions against real Postgres and PostgREST: login tokens, roles, every write, audit protection and blocked direct access.
 - Those tests imitate Supabase's accounts and gateway. The real project is checked after setup.
+
+## 2026-12-15: Module 2, datasets
+- The user's module list differs from the original plan: this dataset module comes before model training.
+- The old MVTec download link is dead. The official site now uses mvtec-datasets.com.
+- Wrote the pipeline, database table, API, Datasets page, preprocessing and tests.
+- Tests use tiny generated pictures. The real images are checked by the pipeline itself, which writes dataset-report.md.

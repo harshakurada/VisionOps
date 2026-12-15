@@ -1,4 +1,6 @@
 """Runs the API against a real Postgres and PostgREST. GitHub Actions provides both."""
+import io
+import json
 import os
 import subprocess
 import sys
@@ -12,11 +14,13 @@ jwt = pytest.importorskip("jwt")
 pytest.importorskip("fastapi")
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
 from visionops_api.main import create_app  # noqa: E402
+from visionops_data.store import DatasetStore  # noqa: E402
 
 URL = "https://project.test"
 KEY = ec.generate_private_key(ec.SECP256R1())
@@ -31,10 +35,31 @@ def token(who: str, key=KEY, **changes) -> str:
 
 
 @pytest.fixture(scope="module")
-def client():
+def volume(tmp_path_factory):
+    """A stand-in for the Modal volume, holding three generated pictures."""
+    root = tmp_path_factory.mktemp("volume")
+    shared = {"category": "bottle", "width": 80, "height": 60, "bytes": 10, "sha256": "x", "problems": [],
+              "mode": "RGB", "defect_type": None, "mask_path": None, "mask_share": None, "label": "normal"}
+    rows = [
+        {**shared, "path": "bottle/train/good/0.png", "official_split": "train", "split": "train"},
+        {**shared, "path": "bottle/train/good/1.png", "official_split": "train", "split": "validation"},
+        {**shared, "path": "bottle/test/crack/0.png", "official_split": "test", "split": "test", "label": "anomaly",
+         "defect_type": "wick,spot (a)", "mask_path": "bottle/mask.png", "mask_share": 0.1},
+    ]
+    for path in [r["path"] for r in rows] + ["bottle/mask.png"]:
+        (root / "mvtec_ad" / path).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("L" if "mask" in path else "RGB", (80, 60), 1).save(root / "mvtec_ad" / path)
+    (root / "index").mkdir()
+    (root / "index/mvtec_ad.json").write_text(json.dumps({
+        "id": "mvtec_ad", "prepared_at": "2026-01-01T00:00:00+00:00", "summary": {"images": 3}, "images": rows}))
+    return root
+
+
+@pytest.fixture(scope="module")
+def client(volume):
     keys = SimpleNamespace(get_signing_key_from_jwt=lambda t: SimpleNamespace(key=KEY.public_key()))
     db = Database(os.environ["POSTGREST_URL"], "test-key")
-    return TestClient(create_app(db, TokenVerifier(URL, keys)))
+    return TestClient(create_app(db, TokenVerifier(URL, keys), DatasetStore(volume)))
 
 
 @pytest.fixture
@@ -199,13 +224,50 @@ def test_unbuilt_features_say_so(call):
         assert call("admin", "POST", path, 503)["code"] == "not_available"
 
 
+def test_datasets(client, call):
+    assert call("operator", "GET", "/datasets") == {"items": []}
+    call("engineer", "POST", "/datasets/mvtec_ad/load", 403)
+    for _ in range(2):  # loading again replaces the records
+        assert call("admin", "POST", "/datasets/mvtec_ad/load") == {"id": "mvtec_ad", "images": 3}
+    assert call("admin", "POST", "/datasets/visa/load", 503)["code"] == "dataset_not_prepared"
+    call("admin", "POST", "/datasets/other/load", 404)
+    assert call("operator", "GET", "/datasets")["items"][0]["license"] == "CC BY-NC-SA 4.0"
+    assert call("admin", "GET", "/audit-logs")["items"][0]["action"] == "Dataset loaded"
+
+    stats = call("operator", "GET", "/datasets/mvtec_ad/stats")["items"]
+    assert {(s["split"], s["images"]) for s in stats} == {("train", 1), ("validation", 1), ("test", 1)}
+    page = call("operator", "GET", "/datasets/mvtec_ad/images?limit=2&offset=1")
+    assert page["total"] == 3 and len(page["items"]) == 2
+    found = call("operator", "GET", "/datasets/mvtec_ad/images",
+                 params={"category": "bottle", "label": "anomaly", "defect_type": "wick,spot (a)"})
+    assert found["total"] == 1 and found["items"][0]["filename"] == "0.png"
+    assert call("operator", "GET", "/datasets/mvtec_ad/images?offset=50")["items"] == []
+    call("operator", "GET", "/datasets/mvtec_ad/images?category=a.b", 422)
+
+    path = f"/api/v1/dataset-images/{found['items'][0]['id']}/file"
+    headers = {"Authorization": f"Bearer {token('operator')}"}
+    for view in ("original", "mask", "overlay"):
+        reply = client.get(path, params={"view": view, "size": 64}, headers=headers)
+        assert reply.headers["content-type"] == "image/jpeg"
+        assert Image.open(io.BytesIO(reply.content)).size == (64, 48)
+    call("operator", "GET", "/dataset-images/999999/file", 404)
+
+
+def test_the_database_refuses_defects_outside_the_test_split():
+    result = psql("insert into public.dataset_images (dataset_id, category, path, split, official_split, label, "
+                  "defect_type, bytes, sha256) values ('mvtec_ad', 'c', 'p', 'train', 'train', 'anomaly', 'd', 1, 'x')")
+    assert result.returncode != 0 and "check constraint" in result.stderr
+
+
 def test_the_database_protects_itself():
     assert psql("update public.audit_logs set actor = 'x'").returncode != 0
     assert psql("delete from public.audit_logs").returncode != 0
     assert psql("truncate public.audit_logs").returncode != 0
     for role in ("anon", "authenticated"):
         for sql in ("select * from public.incidents", "select * from public.profiles",
-                    "select public.dashboard_summary()"):
+                    "select * from public.dataset_images", "select * from public.dataset_stats",
+                    "select public.dashboard_summary()",
+                    "select public.load_dataset(null, '{}', '[]', '')"):
             result = psql(f"set role {role}; {sql}")
             assert result.returncode != 0 and "permission denied" in result.stderr, (role, sql)
     unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "

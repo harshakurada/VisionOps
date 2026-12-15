@@ -38,3 +38,12 @@ Incident history stores one readable sentence per event. Rules store `min_score`
 
 ## 13. Research scope trimmed (2026-12-15)
 Dropped the EfficientAD comparison and the VisA ablations to protect the 30-day schedule. PaDiM, PatchCore on both datasets, MVTec AD ablations, and the RAG and agent evaluations stay. Latency is still measured for PaDiM and PatchCore.
+
+## 14. Datasets are prepared on Modal, not Kaggle (2026-12-15)
+Both archives come straight from their publishers and are checked against known fingerprints. The images stay on a private Modal volume that training and the API can both read. Only records go in the database.
+
+## 15. Our own validation split (2026-12-15)
+Neither dataset ships one. We hold out 20% of each category's training images, chosen by a hash of the file contents so it never changes. It holds normal images only, so thresholds are never tuned on defects from the test set.
+
+## 16. Whole image resized, no centre crop (2026-12-15)
+Many papers resize and then crop the centre. A crop can remove a defect at the edge, so we resize the whole image to 256 x 256. Results may therefore differ slightly from published ones.

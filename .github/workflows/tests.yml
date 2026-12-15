@@ -43,12 +43,12 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
-      - run: pip install -q -r backend/requirements.txt pytest==9.1.1
+      - run: pip install -q -r backend/requirements.txt pytest==9.1.1 numpy==2.5.2
       - name: Set up the database
         shell: bash
         run: |
           set -o pipefail
-          for file in tests/sql/supabase_stub.sql database/migrations/001_initial.sql tests/sql/seed.sql; do
+          for file in tests/sql/supabase_stub.sql database/migrations/*.sql tests/sql/seed.sql; do
             psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee -a out.txt
           done
           # The test server treats every request as the backend's role.
@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pytest -q tests/test_backend.py 2>&1 | tee out.txt
+          pytest -q tests/test_backend.py tests/test_datasets.py 2>&1 | tee out.txt
           echo "::notice::Backend tests: $(tail -1 out.txt)"
       - if: failure()
         run: python -c "$SHOW_FAILURE"

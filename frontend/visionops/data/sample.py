@@ -192,6 +192,9 @@ class SampleProvider:
     def experiments(self):
         return self._read([])
 
+    def datasets(self):
+        return self._read([])  # real datasets only, so there is nothing to sample
+
     def dashboard(self):
         self._read([])
         empty = self.state == "Empty"
