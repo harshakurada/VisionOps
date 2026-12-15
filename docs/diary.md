@@ -23,3 +23,6 @@
 - The old MVTec download link is dead. The official site now uses mvtec-datasets.com.
 - Wrote the pipeline, database table, API, Datasets page, preprocessing and tests.
 - Tests use tiny generated pictures. The real images are checked by the pipeline itself, which writes dataset-report.md.
+- Result: both archives matched their fingerprints and published totals. All 16,175 images and 2,458 masks opened, with no size mismatches, empty masks or byte-identical copies.
+- VisA defects are very small: the median one covers 0.19% of the image, against 1.54% in MVTec AD. At 256 pixels the smallest shrink to a pixel or two, so resolution is worth testing in the ablation.
+- The tests caught a paging error before deployment: asking past the last page failed instead of returning an empty list.
