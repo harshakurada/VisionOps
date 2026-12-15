@@ -16,6 +16,11 @@ from .routes import router
 log = logging.getLogger("visionops")
 
 
+def setting(name: str) -> str:
+    """Read a setting, ignoring spaces or line breaks picked up while pasting."""
+    return os.environ[name].strip()
+
+
 def _reply(request: Request, status: int, code: str, message: str) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None)
     error = {"code": code, "message": message, "request_id": request_id}
@@ -25,9 +30,8 @@ def _reply(request: Request, status: int, code: str, message: str) -> JSONRespon
 def create_app(db=None, verifier=None) -> FastAPI:
     app = FastAPI(title="VisionOps AI", docs_url="/api/v1/docs", redoc_url=None,
                   openapi_url="/api/v1/openapi.json")
-    app.state.db = db or Database(os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1",
-                                  os.environ["SUPABASE_SECRET_KEY"])
-    app.state.verifier = verifier or TokenVerifier(os.environ["SUPABASE_URL"])
+    app.state.db = db or Database(setting("SUPABASE_URL").rstrip("/") + "/rest/v1", setting("SUPABASE_SECRET_KEY"))
+    app.state.verifier = verifier or TokenVerifier(setting("SUPABASE_URL"))
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):

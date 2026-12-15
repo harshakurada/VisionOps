@@ -63,7 +63,7 @@ def test_health_needs_no_login(call):
 
 def test_health_reports_a_missing_database():
     app = create_app(Database("http://127.0.0.1:9", "k"), object())
-    assert TestClient(app).get("/api/v1/health").json()["database"] == "not_ready"
+    assert TestClient(app).get("/api/v1/health").json()["database"] == "database_unavailable"
 
 
 def test_first_account_is_admin_and_later_ones_are_not(call):

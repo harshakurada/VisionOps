@@ -26,8 +26,8 @@ def health(request: Request):
     try:
         db(request).select("assets", select="id", limit=1)
         database = "ready"
-    except Problem:
-        database = "not_ready"
+    except Problem as problem:
+        database = problem.code
     return {"status": "ok", "database": database}
 
 

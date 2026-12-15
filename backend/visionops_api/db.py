@@ -31,7 +31,9 @@ class Database:
         if str(detail.get("code", "")).startswith("PT"):
             raise Problem(response.status_code, "rejected", detail["message"])
         log.error("Database error %s: %s", response.status_code, detail.get("message"))
-        raise Problem(503, "database_error", "The database could not complete this. Try again shortly.")
+        code = {401: "database_key_rejected", 403: "database_key_rejected",
+                404: "database_not_set_up"}.get(response.status_code, "database_error")
+        raise Problem(503, code, "The database could not complete this. Try again shortly.")
 
     def select(self, table: str, **params) -> list[dict]:
         return self._send("GET", table, params=params)
