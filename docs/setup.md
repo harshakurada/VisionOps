@@ -32,7 +32,7 @@ update public.profiles set role = 'engineer' where name = 'their-name';
 In the Streamlit app, open **Settings > Secrets** and paste this with your own values:
 
 ```toml
-VISIONOPS_API_URL = "https://YOUR-WORKSPACE--visionops-api.modal.run/api/v1"
+VISIONOPS_API_URL = "https://harshakurada--visionops-api.us-east.modal.run/api/v1"
 SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 ```

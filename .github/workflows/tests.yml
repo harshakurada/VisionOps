@@ -92,7 +92,7 @@ jobs:
       - name: Check the live API
         shell: bash
         run: |
-          url=$(grep -oE 'https://[a-z0-9-]+\.modal\.run' out.txt | head -1)
+          url=$(grep -oE 'https://[a-z0-9.-]+\.modal\.run' out.txt | head -1)
           reply=$(curl -s --retry 5 --retry-all-errors --max-time 90 "$url/api/v1/health")
           echo "::notice::API URL: $url/api/v1 replied: $reply"
           echo "$url replied: $reply" >> out.txt
