@@ -1,0 +1,182 @@
+"""Reusable interface parts. Screens are built from these."""
+import io
+
+import pandas as pd
+import streamlit as st
+from PIL import Image
+
+from .config import MAX_IMAGE_MB, label
+from .data import ApiError, get_provider
+
+SEVERITY_BADGES = {
+    "low": ("gray", ":material/arrow_downward:"),
+    "medium": ("yellow", ":material/remove:"),
+    "high": ("orange", ":material/arrow_upward:"),
+    "critical": ("red", ":material/priority_high:"),
+}
+STATUS_COLORS = {
+    "open": "blue", "scheduled": "violet", "in_progress": "orange", "resolved": "green",
+    "completed": "green", "ready": "green", "approved": "green",
+    "processing": "orange", "pending": "orange", "waiting_approval": "orange",
+    "rejected": "red", "failed": "red",
+}
+
+
+def page_header(title: str, description: str) -> None:
+    st.title(title, anchor=False)
+    st.caption(description)
+    if not get_provider().live:
+        st.info(
+            "**Sample data.** These records are made up to preview the interface. "
+            "They are not results from a machine or a model.",
+            icon=":material/science:",
+        )
+
+
+def section(title: str, note: str | None = None) -> None:
+    st.subheader(title, anchor=False)
+    if note:
+        st.caption(note)
+
+
+def empty_state(title: str, message: str, icon: str = ":material/inbox:") -> None:
+    with st.container(border=True):
+        st.markdown(f"{icon} **{title}**")
+        st.caption(message)
+
+
+def load(fetch, key: str, message: str = "Loading"):
+    """Run a read with a loading indicator. On failure, show the error and stop the page."""
+    try:
+        with st.spinner(f"{message}..."):
+            return fetch()
+    except ApiError as error:
+        with st.container(border=True):
+            st.markdown(":material/error: **This could not be loaded**")
+            st.text(str(error))
+            if error.request_id:
+                st.caption(f"Request ID: {error.request_id}")
+            st.button("Try again", key=f"retry_{key}", icon=":material/refresh:")
+        st.stop()
+
+
+def act(action, success: str) -> None:
+    """Run a write, then refresh the page with a confirmation, or show what went wrong."""
+    try:
+        with st.spinner("Saving..."):
+            action()
+    except ApiError as error:
+        st.error(str(error))
+        return
+    st.session_state.flash = success
+    st.rerun()
+
+
+def show_flash() -> None:
+    if message := st.session_state.pop("flash", None):
+        st.toast(message, icon=":material/check_circle:")
+
+
+def severity_badge(severity: str) -> None:
+    color, icon = SEVERITY_BADGES.get(severity, ("gray", None))
+    st.badge(label(severity), color=color, icon=icon)
+
+
+def status_badge(status: str) -> None:
+    st.badge(label(status), color=STATUS_COLORS.get(status, "gray"))
+
+
+def table(rows: list[dict], columns: dict[str, str], key: str) -> None:
+    """Show chosen fields with readable headings, dates and labels."""
+    frame = pd.DataFrame(rows).reindex(columns=list(columns))
+    config = {}
+    for field, heading in columns.items():
+        config[field] = heading
+        if field.endswith("_at"):
+            frame[field] = pd.to_datetime(frame[field], utc=True, format="ISO8601")
+            config[field] = st.column_config.DatetimeColumn(heading, format="D MMM YYYY, HH:mm")
+        elif field in ("score", "min_score"):
+            config[field] = st.column_config.NumberColumn(heading, format="%.2f")
+        elif field == "is_anomaly":
+            frame[field] = frame[field].map({True: "Anomaly", False: "Normal"})
+        elif field in ("severity", "status", "source", "trigger", "action"):
+            frame[field] = [label(v) if isinstance(v, str) else v for v in frame[field]]
+    st.dataframe(frame, hide_index=True, column_config=config, key=key)
+
+
+def download_csv(rows: list[dict], name: str) -> None:
+    prefix = "" if get_provider().live else "SAMPLE-"
+    st.download_button(
+        "Download CSV", pd.DataFrame(rows).to_csv(index=False), f"{prefix}{name}.csv", "text/csv",
+        icon=":material/download:",
+    )
+
+
+def asset_picker(key: str) -> dict | None:
+    """Let the user choose the machine. The model follows from its product category."""
+    assets = load(get_provider().assets, f"assets_{key}", "Loading machines")
+    if not assets:
+        empty_state("No machines yet", "Add a machine before running an inspection.")
+        return None
+    return st.selectbox(
+        "Machine", assets, key=f"asset_{key}",
+        format_func=lambda a: f"{a['name']} ({a['category']})",
+        help="Each model only works on the product category it was fitted on.",
+    )
+
+
+def check_image(content: bytes) -> str | None:
+    """Return a problem to show, or None when the image is usable."""
+    if len(content) > MAX_IMAGE_MB * 1024 * 1024:
+        return f"This image is larger than {MAX_IMAGE_MB} MB. Choose a smaller one."
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            width, height = image.size
+            image.verify()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return "This file is not a readable image. It may be damaged."
+    if width * height > 50_000_000:
+        return "This image has too many pixels. Use one under 50 megapixels."
+    if min(width, height) < 64:
+        return "This image is too small. Use one at least 64 pixels on each side."
+    return None
+
+
+def needs_backend(what: str) -> None:
+    """Explain why a model-backed control is disabled."""
+    if not get_provider().live:
+        st.caption(f":material/link_off: {what} is not connected yet, so this is turned off.")
+
+
+def inspection_result(result: dict) -> None:
+    """Show a result returned by the backend. Never called with sample data."""
+    with st.container(border=True):
+        if result.get("score") is None:
+            status_badge(result.get("status") or "processing")
+            st.caption(f"Inspection {result.get('id', '')} is saved. Follow it in Anomaly Analysis.")
+            return
+        anomaly = result.get("is_anomaly")
+        st.badge(
+            "Anomaly detected" if anomaly else "Looks normal",
+            color="red" if anomaly else "green",
+            icon=":material/warning:" if anomaly else ":material/check:",
+        )
+        st.metric("Anomaly score", f"{result['score']:.2f}")
+        if result.get("heatmap_url"):
+            st.image(result["heatmap_url"], caption="Heatmap from the anomaly model")
+
+
+def run_inspection(send, ready: bool, key: str, result_slot) -> None:
+    """The Run button shared by the three inspection screens. The result goes in result_slot."""
+    live = get_provider().live
+    if st.button("Run inspection", type="primary", disabled=not (live and ready), key=f"run_{key}",
+                 icon=":material/center_focus_strong:"):
+        try:
+            with st.spinner("Inspecting..."):
+                result = send()
+        except ApiError as error:
+            st.error(str(error))
+        else:
+            with result_slot:
+                inspection_result(result)
+    needs_backend("The anomaly model")

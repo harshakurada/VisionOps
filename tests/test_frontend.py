@@ -1,0 +1,200 @@
+"""Runs every screen in every state, plus the main interactions and the API client."""
+import io
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+FRONTEND = Path(__file__).parents[1] / "frontend"
+sys.path.insert(0, str(FRONTEND))
+
+from visionops import auth  # noqa: E402
+from visionops.components import check_image  # noqa: E402
+from visionops.data.api import ApiProvider  # noqa: E402
+from visionops.data.provider import PREVIEW_STATES, ApiError, NotConnected  # noqa: E402
+from visionops.data.sample import SampleProvider, SampleStore  # noqa: E402
+
+VIEWS = sorted(p.stem for p in (FRONTEND / "views").glob("*.py"))
+
+
+@pytest.fixture(autouse=True)
+def no_backend(monkeypatch):
+    for name in ("VISIONOPS_API_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def open_view(name: str, state: str = PREVIEW_STATES[0]) -> AppTest:
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=60)
+    app.session_state["preview_state"] = state
+    app.run()
+    if name != "dashboard":
+        app.switch_page(f"views/{name}.py").run()
+    assert not app.exception, app.exception
+    return app
+
+
+def button(app: AppTest, text: str):
+    return next(b for b in app.button if b.label == text)
+
+
+def test_there_are_twelve_views():
+    assert len(VIEWS) == 12
+
+
+@pytest.mark.parametrize("state", PREVIEW_STATES)
+@pytest.mark.parametrize("view", VIEWS)
+def test_view_renders_in_every_state(view, state):
+    app = open_view(view, state)
+    assert len(app.title) == 1
+    if view != "research":
+        assert any("Sample data" in i.value for i in app.info)
+
+
+@pytest.mark.parametrize("view", ["dashboard", "anomaly_analysis", "incidents", "audit", "research"])
+def test_error_state_offers_retry(view):
+    app = open_view(view, "Error")
+    assert button(app, "Try again")
+
+
+def test_dashboard_numbers_match_the_records():
+    store = SampleStore()
+    data = SampleProvider(store).dashboard()
+    assert data["machines"] == len(store.assets)
+    assert data["active_incidents"] + data["resolved_incidents"] == len(store.incidents)
+    assert sum(data["severity"].values()) == data["active_incidents"]
+    assert sum(d["anomalous"] for d in data["daily"]) == data["anomalies"]
+    assert sum(d["normal"] + d["anomalous"] for d in data["daily"]) == len(store.inspections)
+
+
+def test_sample_mode_has_no_metrics_and_no_fake_ai():
+    provider = SampleProvider(SampleStore())
+    assert provider.experiments() == []
+    assert all(r["heatmap_url"] is None for r in provider.inspections())
+    for action in (provider.ask, provider.inspect_image, provider.inspect_video,
+                   provider.upload_document, provider.start_agent_run):
+        with pytest.raises(NotConnected):
+            action("anything")
+
+
+def test_sample_records_are_labelled():
+    store = SampleStore()
+    for rows in (store.assets, store.inspections, store.incidents, store.documents, store.approvals,
+                 store.agent_runs, store.automations):
+        assert all(r["id"].startswith("SAMPLE-") for r in rows)
+
+
+def test_approving_creates_an_incident():
+    app = open_view("agents")
+    before = len(app.session_state["sample_store"].incidents)
+    button(app, "Approve").click().run()
+    assert not app.exception
+    store = app.session_state["sample_store"]
+    assert len(store.incidents) == before + 1
+    assert store.approvals[0]["status"] == "approved"
+
+
+def test_rejecting_needs_a_reason():
+    app = open_view("agents")
+    button(app, "Reject").click().run()
+    assert app.error[0].value == "Add a reason before rejecting."
+    assert app.session_state["sample_store"].approvals[0]["status"] == "pending"
+
+
+def test_incident_update_is_saved_and_logged():
+    app = open_view("incidents")
+    app.selectbox(key="status_SAMPLE-INC-001").select("resolved")
+    button(app, "Save changes").click().run()
+    assert not app.exception
+    store = app.session_state["sample_store"]
+    assert store.incidents[0]["status"] == "resolved"
+    assert "Status changed from open to resolved" in [r["action"] for r in store.audit_logs]
+
+
+def test_creating_and_switching_a_rule():
+    app = open_view("automation")
+    next(t for t in app.text_input if t.label == "Name").input("Night shift")
+    button(app, "Create rule").click().run()
+    rule = app.session_state["sample_store"].automations[-1]
+    assert (rule["name"], rule["is_enabled"]) == ("Night shift", False)
+    app.button(key=f"switch_{rule['id']}").click().run()
+    assert app.session_state["sample_store"].automations[-1]["is_enabled"] is True
+
+
+def png(size) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def test_image_checks():
+    assert check_image(png((200, 200))) is None
+    assert "too small" in check_image(png((20, 20)))
+    assert "not a readable image" in check_image(b"not an image")
+    assert "larger than" in check_image(b"0" * (11 * 1024 * 1024))
+
+
+def api(handler) -> ApiProvider:
+    return ApiProvider("https://backend.test/api/v1", "token-1", httpx.MockTransport(handler))
+
+
+def test_api_client_sends_the_token_to_the_right_path():
+    def handler(request):
+        assert str(request.url) == "https://backend.test/api/v1/incidents"
+        assert request.headers["authorization"] == "Bearer token-1"
+        return httpx.Response(200, json={"items": [{"id": "1"}]})
+
+    assert api(handler).incidents() == [{"id": "1"}]
+
+
+def test_api_client_sends_decisions():
+    def handler(request):
+        assert request.url.path == "/api/v1/approvals/a1/decision"
+        assert json.loads(request.content) == {"decision": "rejected", "reason": "Duplicate"}
+        return httpx.Response(200, json={"id": "a1"})
+
+    assert api(handler).decide("a1", "rejected", "Duplicate") == {"id": "a1"}
+
+
+def test_api_client_reports_errors_clearly():
+    def refused(request):
+        return httpx.Response(403, json={"error": {"message": "Not allowed.", "request_id": "r1"}})
+
+    with pytest.raises(ApiError, match="Not allowed.") as caught:
+        api(refused).incidents()
+    assert caught.value.request_id == "r1"
+
+    for reply in (httpx.Response(200, text="<html>"), httpx.Response(200, json=[]), httpx.Response(200, json={})):
+        with pytest.raises(ApiError, match="could not read"):
+            api(lambda request, reply=reply: reply).incidents()
+
+    def offline(request):
+        raise httpx.ConnectError("offline")
+
+    with pytest.raises(ApiError, match="could not be reached"):
+        api(offline).incidents()
+
+
+def test_live_mode_asks_for_sign_in(monkeypatch):
+    monkeypatch.setenv("VISIONOPS_API_URL", "https://backend.test/api/v1")
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=60).run()
+    assert not app.exception
+    assert [t.label for t in app.text_input] == ["Email", "Password"]
+    assert len(app.title) == 0
+
+
+def test_sign_in(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://project.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+
+    def accepted(request):
+        assert request.url.path == "/auth/v1/token"
+        assert request.headers["apikey"] == "sb_publishable_test"
+        return httpx.Response(200, json={"access_token": "t", "expires_in": 3600})
+
+    assert auth.sign_in("a@b.test", "pw", httpx.MockTransport(accepted))["access_token"] == "t"
+    with pytest.raises(ApiError, match="Sign-in failed"):
+        auth.sign_in("a@b.test", "pw", httpx.MockTransport(lambda r: httpx.Response(400, json={})))

@@ -1,0 +1,270 @@
+"""Sample records for previewing the interface.
+
+Nothing here comes from a model, a machine or an experiment. Every ID starts
+with SAMPLE. Model metrics are never sampled: experiments() is always empty.
+Edits live in the browser session only.
+"""
+import random
+import time
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+
+from .provider import ApiError, NotConnected
+
+NOT_CONNECTED = "This action needs the VisionOps backend, which is not connected yet."
+YOU = "You (sample session)"
+
+
+class SampleStore:
+    """One session's editable copy of the sample records."""
+
+    def __init__(self, now: datetime | None = None):
+        now = now or datetime.now(timezone.utc)
+        rng = random.Random(7)
+
+        def ago(**kwargs) -> str:
+            return (now - timedelta(**kwargs)).isoformat()
+
+        self.assets = [
+            {"id": f"SAMPLE-AST-{i:02}", "name": name, "category": category, "location": place}
+            for i, (name, category, place) in enumerate([
+                ("Bottling line 1", "bottle", "Hall A"),
+                ("Bottling line 2", "bottle", "Hall A"),
+                ("Cable extruder", "cable", "Hall B"),
+                ("Capsule press", "capsule", "Clean room"),
+                ("Metal nut former", "metal_nut", "Hall B"),
+                ("Screw machine", "screw", "Hall B"),
+                ("Tile kiln exit", "tile", "Hall C"),
+                ("PCB assembly", "pcb1", "Hall D"),
+            ], 1)
+        ]
+
+        self.inspections = []
+        for day in range(13, -1, -1):
+            for _ in range(rng.randint(4, 9)):
+                asset = rng.choice(self.assets)
+                anomalous = rng.random() < 0.22
+                score = rng.uniform(0.62, 0.95) if anomalous else rng.uniform(0.05, 0.42)
+                self.inspections.append({
+                    "id": f"SAMPLE-INS-{len(self.inspections) + 1:03}",
+                    "created_at": ago(days=day, minutes=rng.randint(5, 600)),
+                    "asset_id": asset["id"], "asset_name": asset["name"],
+                    "source": rng.choice(["image", "image", "webcam", "video"]),
+                    "status": "completed", "score": round(score, 2), "threshold": 0.5,
+                    "is_anomaly": anomalous, "file_url": None, "heatmap_url": None,
+                })
+        self.inspections.sort(key=lambda r: r["created_at"], reverse=True)
+        flagged = [r for r in self.inspections if r["is_anomaly"]]
+
+        self.incidents = []
+        for i, (title, severity, status) in enumerate([
+            ("Surface mark needs review", "medium", "open"),
+            ("Repeated flags on one machine", "high", "in_progress"),
+            ("Print position looks off", "low", "open"),
+            ("Edge damage on several parts", "critical", "scheduled"),
+            ("Tool wear suspected", "high", "scheduled"),
+            ("Surface crack reported", "medium", "resolved"),
+            ("Residue on finished parts", "low", "resolved"),
+            ("Joint looks irregular", "medium", "resolved"),
+        ], 1):
+            inspection = flagged[i % len(flagged)]
+            created = ago(days=i, hours=2)
+            self.incidents.append({
+                "id": f"SAMPLE-INC-{i:03}", "title": title, "severity": severity, "status": status,
+                "description": "Sample description for previewing the layout.",
+                "asset_id": inspection["asset_id"], "asset_name": inspection["asset_name"],
+                "inspection_id": inspection["id"], "assignee": "Sample engineer", "created_at": created,
+                "events": [{"created_at": created, "actor": "Sample user", "event": "Incident created"}],
+            })
+
+        self.documents = [
+            {"id": f"SAMPLE-DOC-{i}", "title": title, "license": "Sample", "pages": pages,
+             "status": status, "created_at": ago(days=i * 2)}
+            for i, (title, pages, status) in enumerate([
+                ("Sample manual: conveyor motor", 48, "ready"),
+                ("Sample procedure: lockout steps", 6, "ready"),
+                ("Sample guide: extruder care", 22, "processing"),
+            ], 1)
+        ]
+
+        self.approvals = [
+            {"id": f"SAMPLE-APR-{i}", "action": "create_incident", "status": "pending",
+             "run_id": "SAMPLE-RUN-1", "created_at": ago(hours=i * 3),
+             "payload": {"title": title, "severity": severity, "asset_id": r["asset_id"],
+                         "asset_name": r["asset_name"], "inspection_id": r["id"],
+                         "description": "Sample proposal for previewing the approval step."}}
+            for i, (title, severity, r) in enumerate([
+                ("Check part alignment", "medium", flagged[0]),
+                ("Inspect tooling for wear", "high", flagged[1]),
+            ], 1)
+        ]
+
+        def step(number, tool, status="completed"):
+            return {"step_no": number, "tool": tool, "status": status}
+
+        self.agent_runs = [
+            {"id": "SAMPLE-RUN-1", "goal": "Review the latest flagged inspections", "status": "waiting_approval",
+             "created_at": ago(hours=6), "steps": [
+                 step(1, "get_inspection"), step(2, "search_manuals"),
+                 step(3, "propose_incident", "waiting_approval")]},
+            {"id": "SAMPLE-RUN-2", "goal": "List open incidents for Hall B", "status": "completed",
+             "created_at": ago(days=1), "steps": [step(1, "list_incidents")]},
+        ]
+
+        self.automations = [
+            {"id": "SAMPLE-RUL-1", "name": "Review every anomaly", "trigger": "anomaly_detected",
+             "min_score": 0.5, "action": "start_agent_run", "is_enabled": True},
+            {"id": "SAMPLE-RUL-2", "name": "Urgent review for high scores", "trigger": "anomaly_detected",
+             "min_score": 0.85, "action": "start_agent_run", "is_enabled": False},
+        ]
+        self.automation_runs = {"SAMPLE-RUL-1": [
+            {"created_at": r["created_at"], "inspection_id": r["id"], "status": "completed"} for r in flagged[:4]
+        ]}
+
+        self.audit_logs = []
+        for r in self.inspections[:20]:
+            self.log("Inspection completed", r["id"], "system", r["created_at"])
+        for r in self.incidents:
+            self.log("Incident created", r["id"], "Sample user", r["created_at"])
+
+    def log(self, action: str, target: str, actor: str = YOU, when: str | None = None) -> None:
+        self.audit_logs.append({
+            "created_at": when or datetime.now(timezone.utc).isoformat(),
+            "actor": actor, "action": action, "target_id": target,
+        })
+        self.audit_logs.sort(key=lambda r: r["created_at"], reverse=True)
+
+
+class SampleProvider:
+    live = False
+
+    def __init__(self, store: SampleStore, state: str = "Sample data"):
+        self.store, self.state = store, state
+
+    def _read(self, rows: list) -> list:
+        if self.state == "Slow loading":
+            time.sleep(1.2)
+        if self.state == "Error":
+            raise ApiError("Preview of the error state. Nothing is actually broken.", "SAMPLE-REQUEST")
+        return [] if self.state == "Empty" else rows
+
+    @staticmethod
+    def _find(rows: list[dict], record_id: str) -> dict:
+        for row in rows:
+            if row["id"] == record_id:
+                return row
+        raise ApiError("That record no longer exists.")
+
+    # Reads
+    def assets(self):
+        return self._read(self.store.assets)
+
+    def inspections(self):
+        return self._read(self.store.inspections)
+
+    def documents(self):
+        return self._read(self.store.documents)
+
+    def agent_runs(self):
+        return self._read(self.store.agent_runs)
+
+    def agent_run(self, run_id):
+        return self._find(self.store.agent_runs, run_id)
+
+    def approvals(self):
+        return self._read(self.store.approvals)
+
+    def incidents(self):
+        return self._read(self.store.incidents)
+
+    def incident(self, incident_id):
+        return self._find(self.store.incidents, incident_id)
+
+    def automations(self):
+        return self._read(self.store.automations)
+
+    def automation_runs(self, rule_id):
+        return self.store.automation_runs.get(rule_id, [])
+
+    def audit_logs(self):
+        return self._read(self.store.audit_logs)
+
+    def experiments(self):
+        return self._read([])
+
+    def dashboard(self):
+        self._read([])
+        empty = self.state == "Empty"
+        assets = [] if empty else self.store.assets
+        inspections = [] if empty else self.store.inspections
+        incidents = [] if empty else self.store.incidents
+        days: dict[str, dict] = {}
+        for r in reversed(inspections):
+            date = r["created_at"][:10]
+            day = days.setdefault(date, {"date": date, "normal": 0, "anomalous": 0})
+            day["anomalous" if r["is_anomaly"] else "normal"] += 1
+        active = [r for r in incidents if r["status"] != "resolved"]
+        return {
+            "machines": len(assets),
+            "active_incidents": len(active),
+            "anomalies": sum(r["is_anomaly"] for r in inspections),
+            "pending_maintenance": sum(r["status"] == "scheduled" for r in incidents),
+            "resolved_incidents": len(incidents) - len(active),
+            "severity": dict(Counter(r["severity"] for r in active)),
+            "daily": list(days.values()),
+            "activity": [] if empty else self.store.audit_logs[:6],
+        }
+
+    # Session-only edits
+    def create_incident(self, payload):
+        now = datetime.now(timezone.utc).isoformat()
+        incident = {
+            "description": "", "inspection_id": None, "assignee": None, **payload,
+            "asset_name": self._find(self.store.assets, payload["asset_id"])["name"],
+            "id": f"SAMPLE-INC-{len(self.store.incidents) + 1:03}", "status": "open", "created_at": now,
+            "events": [{"created_at": now, "actor": YOU, "event": "Incident created"}],
+        }
+        self.store.incidents.insert(0, incident)
+        self.store.log("Incident created", incident["id"])
+        return incident
+
+    def update_incident(self, incident_id, payload):
+        incident = self.incident(incident_id)
+        for field, value in payload.items():
+            if incident.get(field) == value:
+                continue
+            change = f"{field.capitalize()} changed from {incident.get(field) or 'none'} to {value or 'none'}"
+            incident[field] = value
+            incident["events"].append({
+                "created_at": datetime.now(timezone.utc).isoformat(), "actor": YOU, "event": change,
+            })
+            self.store.log(change, incident_id)
+        return incident
+
+    def decide(self, approval_id, decision, reason):
+        approval = self._find(self.store.approvals, approval_id)
+        if approval["status"] != "pending":
+            raise ApiError("This request was already decided.")
+        approval.update(status=decision, reason=reason)
+        self.store.log(f"Request {decision}", approval_id)
+        if decision == "approved":
+            self.create_incident(approval["payload"])
+        return approval
+
+    def create_automation(self, payload):
+        rule = {**payload, "id": f"SAMPLE-RUL-{len(self.store.automations) + 1}"}
+        self.store.automations.append(rule)
+        self.store.log("Rule created", rule["id"])
+        return rule
+
+    def set_automation(self, rule_id, enabled):
+        rule = self._find(self.store.automations, rule_id)
+        rule["is_enabled"] = enabled
+        self.store.log(f"Rule turned {'on' if enabled else 'off'}", rule_id)
+        return rule
+
+    # Model-backed actions never return made-up results
+    def _unavailable(self, *args, **kwargs):
+        raise NotConnected(NOT_CONNECTED)
+
+    inspect_image = inspect_video = upload_document = ask = start_agent_run = _unavailable

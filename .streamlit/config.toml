@@ -1,0 +1,47 @@
+[server]
+maxUploadSize = 50
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"
+showErrorDetails = "none"
+
+[theme]
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+baseRadius = "6px"
+buttonRadius = "6px"
+headingFontSizes = ["2rem", "1.35rem", "1.1rem"]
+headingFontWeights = [600, 600, 600]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 600
+
+[theme.light]
+primaryColor = "#2370cd"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f4f5"
+textColor = "#191919"
+borderColor = "#dcdee0"
+
+[theme.dark]
+primaryColor = "#257de0"
+backgroundColor = "#191919"
+secondaryBackgroundColor = "#242526"
+textColor = "#efefef"
+borderColor = "#3a3b3c"
+
+# The sidebar stays dark in both themes.
+[theme.light.sidebar]
+primaryColor = "#338ced"
+backgroundColor = "#15191d"
+secondaryBackgroundColor = "#262c32"
+textColor = "#e8eaec"
+borderColor = "#343b42"
+
+[theme.dark.sidebar]
+primaryColor = "#338ced"
+backgroundColor = "#101315"
+secondaryBackgroundColor = "#22272b"
+textColor = "#e8eaec"
+borderColor = "#31373c"

@@ -1,0 +1,52 @@
+# API contract used by the frontend
+
+The backend must provide these replies. Base path: `/api/v1`. Every request carries `Authorization: Bearer <Supabase access token>`.
+
+## Conventions
+
+- Lists: `{"items": [...]}`
+- Times: ISO 8601 in UTC, such as `2026-12-15T10:30:00+00:00`
+- Errors: `{"error": {"code": "...", "message": "...", "request_id": "..."}}`. The message is shown to the user.
+- File links (`file_url`, `heatmap_url`): short-lived links, or `null`
+
+## Reads
+
+On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` counts unresolved incidents only.
+
+| Endpoint | Fields used |
+| --- | --- |
+| `GET /dashboard/summary` | `machines`, `active_incidents`, `anomalies`, `pending_maintenance`, `resolved_incidents`, `severity` (name to count), `daily` (`date`, `normal`, `anomalous`), `activity` (audit entries) |
+| `GET /assets` | `id`, `name`, `category`, `location` |
+| `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `heatmap_url` |
+| `GET /documents` | `id`, `title`, `license`, `pages`, `status`, `created_at` |
+| `GET /agent/runs` | `id`, `goal`, `status`, `created_at` |
+| `GET /agent/runs/{id}` | the same, plus `steps` (`step_no`, `tool`, `status`) |
+| `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `asset_name`, `inspection_id`, `description`) |
+| `GET /incidents` | `id`, `title`, `severity`, `status`, `asset_name`, `created_at` |
+| `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `assignee`, `events` (`created_at`, `actor`, `event`) |
+| `GET /automations` | `id`, `name`, `trigger`, `min_score`, `action`, `is_enabled` |
+| `GET /automations/{id}/runs` | `created_at`, `inspection_id`, `status` |
+| `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured `image_auroc`, `image_ap`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `pixel_ap` |
+| `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` |
+
+## Writes
+
+| Endpoint | Sends |
+| --- | --- |
+| `POST /incidents` | `title`, `asset_id`, `severity`, `description` |
+| `PATCH /incidents/{id}` | `status`, `severity`, `assignee` |
+| `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason` |
+| `POST /automations` | `name`, `trigger`, `min_score`, `action`, `is_enabled` |
+| `PATCH /automations/{id}` | `is_enabled` |
+| `POST /inspections/image` | form: `file`, `asset_id`, `source` (`image` or `webcam`). Returns an inspection. |
+| `POST /inspections/video` | form: `file`, `asset_id`. Returns `id` and `status` straight away. |
+| `POST /documents` | form: `file`, `title`, `license` |
+| `POST /assistant/ask` | `question`, `conversation_id`. Returns `answer`, `conversation_id`, `citations` (`title`, `page`). |
+| `POST /agent/runs` | `goal`, `inspection_id` |
+
+## Allowed values
+
+- Severity: `low`, `medium`, `high`, `critical`
+- Incident status: `open`, `scheduled`, `in_progress`, `resolved`
+
+The frontend checks file type and size for convenience only. The backend must check everything again, including roles.

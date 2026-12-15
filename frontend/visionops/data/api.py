@@ -1,0 +1,133 @@
+"""HTTP client for the VisionOps backend. Paths follow docs/api-contract.md."""
+import httpx
+
+from .provider import ApiError
+
+UNREADABLE = "The server sent a reply this page could not read."
+
+
+class ApiProvider:
+    live = True
+
+    def __init__(self, base_url: str, token: str | None = None, transport=None):
+        self._options = {
+            "base_url": base_url.rstrip("/") + "/",
+            "headers": {"Authorization": f"Bearer {token}"} if token else {},
+            "timeout": httpx.Timeout(150, connect=15),
+            "follow_redirects": True,
+            "transport": transport,
+        }
+
+    def _send(self, method: str, path: str, **kwargs):
+        try:
+            with httpx.Client(**self._options) as client:
+                response = client.request(method, path, **kwargs)
+        except httpx.TimeoutException:
+            raise ApiError("The server took too long to answer. It may be starting up, so try again.") from None
+        except httpx.HTTPError:
+            raise ApiError("The server could not be reached. Check your connection and try again.") from None
+        try:
+            body = response.json() if response.content else {}
+        except ValueError:
+            raise ApiError(UNREADABLE) from None
+        if response.is_error:
+            error = body.get("error") if isinstance(body, dict) else None
+            error = error if isinstance(error, dict) else {}
+            raise ApiError(
+                error.get("message", f"The request failed (status {response.status_code})."),
+                error.get("request_id"),
+            )
+        if not isinstance(body, dict):
+            raise ApiError(UNREADABLE)
+        return body
+
+    def _items(self, path: str) -> list[dict]:
+        items = self._send("GET", path).get("items")
+        if not isinstance(items, list):
+            raise ApiError(UNREADABLE)
+        return items
+
+    # Reads
+    def dashboard(self):
+        return self._send("GET", "dashboard/summary")
+
+    def assets(self):
+        return self._items("assets")
+
+    def inspections(self):
+        return self._items("inspections")
+
+    def documents(self):
+        return self._items("documents")
+
+    def agent_runs(self):
+        return self._items("agent/runs")
+
+    def agent_run(self, run_id):
+        return self._send("GET", f"agent/runs/{run_id}")
+
+    def approvals(self):
+        return self._items("approvals")
+
+    def incidents(self):
+        return self._items("incidents")
+
+    def incident(self, incident_id):
+        return self._send("GET", f"incidents/{incident_id}")
+
+    def automations(self):
+        return self._items("automations")
+
+    def automation_runs(self, rule_id):
+        return self._items(f"automations/{rule_id}/runs")
+
+    def experiments(self):
+        return self._items("experiments")
+
+    def audit_logs(self):
+        return self._items("audit-logs")
+
+    # Writes
+    def create_incident(self, payload):
+        return self._send("POST", "incidents", json=payload)
+
+    def update_incident(self, incident_id, payload):
+        return self._send("PATCH", f"incidents/{incident_id}", json=payload)
+
+    def decide(self, approval_id, decision, reason):
+        return self._send(
+            "POST", f"approvals/{approval_id}/decision", json={"decision": decision, "reason": reason}
+        )
+
+    def create_automation(self, payload):
+        return self._send("POST", "automations", json=payload)
+
+    def set_automation(self, rule_id, enabled):
+        return self._send("PATCH", f"automations/{rule_id}", json={"is_enabled": enabled})
+
+    # Model-backed actions
+    def inspect_image(self, name, content, mime, asset_id, source):
+        return self._send(
+            "POST", "inspections/image",
+            files={"file": (name, content, mime)}, data={"asset_id": asset_id, "source": source},
+        )
+
+    def inspect_video(self, name, content, mime, asset_id):
+        return self._send(
+            "POST", "inspections/video",
+            files={"file": (name, content, mime)}, data={"asset_id": asset_id},
+        )
+
+    def upload_document(self, name, content, title, license_name):
+        return self._send(
+            "POST", "documents",
+            files={"file": (name, content, "application/pdf")}, data={"title": title, "license": license_name},
+        )
+
+    def ask(self, question, conversation_id=None):
+        return self._send(
+            "POST", "assistant/ask", json={"question": question, "conversation_id": conversation_id}
+        )
+
+    def start_agent_run(self, goal, inspection_id=None):
+        return self._send("POST", "agent/runs", json={"goal": goal, "inspection_id": inspection_id})
