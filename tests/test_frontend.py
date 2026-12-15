@@ -124,6 +124,16 @@ def test_creating_and_switching_a_rule():
     assert app.session_state["sample_store"].automations[-1]["is_enabled"] is True
 
 
+def test_adding_a_machine():
+    # The pop-up itself is checked in a browser: AppTest cannot keep a dialog open between clicks.
+    provider = SampleProvider(SampleStore())
+    machine = {"name": "New line", "category": "bottle", "location": ""}
+    provider.create_asset(machine)
+    assert provider.assets()[-1]["name"] == "New line"
+    with pytest.raises(ApiError, match="already exists"):
+        provider.create_asset(machine)
+
+
 def png(size) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size).save(buffer, "PNG")

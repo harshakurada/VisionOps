@@ -88,6 +88,9 @@ class ApiProvider:
         return self._items("audit-logs")
 
     # Writes
+    def create_asset(self, payload):
+        return self._send("POST", "assets", json=payload)
+
     def create_incident(self, payload):
         return self._send("POST", "incidents", json=payload)
 

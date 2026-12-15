@@ -9,6 +9,14 @@ MAX_IMAGE_MB = 10
 MAX_UPLOAD_MB = 50  # Supabase free-plan limit; also set in .streamlit/config.toml
 MAX_VIDEO_SECONDS = 60
 
+# Product categories in the research datasets. A model exists only for these.
+CATEGORIES = {
+    "MVTec AD": ["bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut", "pill",
+                 "screw", "tile", "toothbrush", "transistor", "wood", "zipper"],
+    "VisA": ["candle", "capsules", "cashew", "chewinggum", "fryum", "macaroni1", "macaroni2", "pcb1", "pcb2",
+             "pcb3", "pcb4", "pipe_fryum"],
+}
+
 SEVERITIES = ["low", "medium", "high", "critical"]
 INCIDENT_STATUSES = ["open", "scheduled", "in_progress", "resolved"]
 STATUS_LABELS = {"scheduled": "Maintenance scheduled"}

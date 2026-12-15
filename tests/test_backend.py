@@ -1,0 +1,213 @@
+"""Runs the API against a real Postgres and PostgREST. GitHub Actions provides both."""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+jwt = pytest.importorskip("jwt")
+pytest.importorskip("fastapi")
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
+from visionops_api.auth import TokenVerifier  # noqa: E402
+from visionops_api.db import Database  # noqa: E402
+from visionops_api.main import create_app  # noqa: E402
+
+URL = "https://project.test"
+KEY = ec.generate_private_key(ec.SECP256R1())
+USERS = {name: f"00000000-0000-0000-0000-00000000000{n}" for name, n in
+         [("admin", "a"), ("engineer", "b"), ("operator", "c"), ("stranger", "d")]}
+
+
+def token(who: str, key=KEY, **changes) -> str:
+    claims = {"sub": USERS[who], "aud": "authenticated", "iss": f"{URL}/auth/v1",
+              "exp": int(time.time()) + 600, **changes}
+    return jwt.encode(claims, key, algorithm="ES256")
+
+
+@pytest.fixture(scope="module")
+def client():
+    keys = SimpleNamespace(get_signing_key_from_jwt=lambda t: SimpleNamespace(key=KEY.public_key()))
+    db = Database(os.environ["POSTGREST_URL"], "test-key")
+    return TestClient(create_app(db, TokenVerifier(URL, keys)))
+
+
+@pytest.fixture
+def call(client):
+    def send(who, method, path, status=200, **kwargs):
+        headers = {"Authorization": f"Bearer {token(who)}"} if who else {}
+        response = client.request(method, f"/api/v1{path}", headers=headers, **kwargs)
+        assert response.status_code == status, response.text
+        if status >= 400:
+            error = response.json()["error"]
+            assert error["message"] and error["request_id"] == response.headers["x-request-id"]
+            return error
+        return response.json()
+
+    return send
+
+
+def psql(sql: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["psql", os.environ["DATABASE_URL"], "-v", "ON_ERROR_STOP=1", "-c", sql],
+                          capture_output=True, text=True)
+
+
+def test_health_needs_no_login(call):
+    assert call(None, "GET", "/health") == {"status": "ok", "database": "ready"}
+
+
+def test_health_reports_a_missing_database():
+    app = create_app(Database("http://127.0.0.1:9", "k"), object())
+    assert TestClient(app).get("/api/v1/health").json()["database"] == "not_ready"
+
+
+def test_first_account_is_admin_and_later_ones_are_not(call):
+    assert call("admin", "GET", "/me")["role"] == "admin"
+    assert call("engineer", "GET", "/me") == {"id": USERS["engineer"], "name": "Test Engineer", "role": "engineer"}
+    assert call("operator", "GET", "/me")["role"] == "operator"
+    assert call("stranger", "GET", "/me", 403)["code"] == "no_profile"
+
+
+def test_every_other_endpoint_needs_login(client):
+    paths = client.get("/api/v1/openapi.json").json()["paths"]
+    checked = 0
+    for path, methods in paths.items():
+        for method in methods:
+            if path.endswith("/health"):
+                continue
+            url = path.replace("{", "").replace("}", "")
+            assert client.request(method.upper(), url, json={}).status_code == 401, (method, path)
+            checked += 1
+    assert checked >= 20
+
+
+@pytest.mark.parametrize("bad", [
+    {"exp": 1}, {"aud": "other"}, {"iss": "https://evil.test/auth/v1"}, {"sub": "not-a-uuid"},
+    {"key": ec.generate_private_key(ec.SECP256R1())},
+])
+def test_bad_tokens_are_refused(client, bad):
+    response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token('admin', **bad)}"})
+    assert response.status_code == 401
+
+
+def test_unsigned_token_is_refused(client):
+    unsigned = jwt.encode({"sub": USERS["admin"], "aud": "authenticated", "iss": f"{URL}/auth/v1",
+                           "exp": int(time.time()) + 600}, None, algorithm="none")
+    assert client.get("/api/v1/me", headers={"Authorization": f"Bearer {unsigned}"}).status_code == 401
+
+
+def test_roles(call):
+    rule = {"name": "r", "trigger": "anomaly_detected", "min_score": 0.5, "action": "start_agent_run"}
+    for who in ("operator", "engineer"):
+        call(who, "POST", "/automations", 403, json=rule)
+        call(who, "POST", "/assets", 403, json={"name": "x", "category": "bottle"})
+        call(who, "GET", "/audit-logs", 403)
+    call("operator", "PATCH", "/incidents/INC-0001", 403, json={"status": "resolved"})
+    call("operator", "POST", "/approvals/APR-9001/decision", 403, json={"decision": "approved"})
+
+
+def test_machines(call):
+    new = call("admin", "POST", "/assets", 201, json={"name": " Line 1 ", "category": "bottle"})
+    assert new["name"] == "Line 1" and new["id"].startswith("AST-")
+    assert new["id"] in [a["id"] for a in call("operator", "GET", "/assets")["items"]]
+    assert "already exists" in call("admin", "POST", "/assets", 409,
+                                    json={"name": "Line 1", "category": "bottle"})["message"]
+
+
+def test_incident_life(call):
+    new = call("operator", "POST", "/incidents", 201, json={
+        "title": "Leak", "asset_id": "AST-9001", "severity": "low", "description": "Oil"})
+    assert (new["status"], new["asset_name"]) == ("open", "Test machine")
+    path = f"/incidents/{new['id']}"
+    changed = call("engineer", "PATCH", path, json={"status": "scheduled", "severity": "low", "assignee": "Asha"})
+    assert [e["event"] for e in changed["events"]] == [
+        "Incident created", "Status changed from open to scheduled", "Assignee changed from none to Asha"]
+    assert changed["events"][1]["actor"] == "Test Engineer"
+    assert call("engineer", "PATCH", path, json={"assignee": None})["assignee"] is None
+    logged = [r["action"] for r in call("admin", "GET", "/audit-logs")["items"] if r["target_id"] == new["id"]]
+    assert sorted(logged) == sorted(e["event"] for e in call("operator", "GET", path)["events"])
+
+
+def test_bad_input(call):
+    good = {"title": "T", "asset_id": "AST-9001", "severity": "low"}
+    for change in ({"title": " "}, {"severity": "huge"}, {"surprise": 1}, {"title": "x" * 201}):
+        call("operator", "POST", "/incidents", 422, json={**good, **change})
+    call("operator", "POST", "/incidents", 404, json={**good, "asset_id": "AST-0000"})
+    call("operator", "GET", "/incidents/INC-999999", 404)
+    call("operator", "GET", "/incidents/eq.1,or=(1)", 422)
+    call("engineer", "PATCH", "/incidents/INC-999999", 404, json={"status": "open"})
+    call("engineer", "PATCH", "/incidents/INC-999999", 422, json={"status": None})
+    call("operator", "GET", "/nowhere", 404)
+
+
+def test_approvals(call):
+    path = "/approvals/APR-9001/decision"
+    made = call("engineer", "POST", path, json={"decision": "approved"})
+    incident = call("operator", "GET", f"/incidents/{made['incident_id']}")
+    assert (incident["title"], incident["inspection_id"]) == ("Proposed", "INS-9001")
+    assert "already decided" in call("engineer", "POST", path, 409, json={"decision": "approved"})["message"]
+
+    path = "/approvals/APR-9002/decision"
+    assert "Add a reason" in call("engineer", "POST", path, 422, json={"decision": "rejected"})["message"]
+    assert call("engineer", "POST", path, json={"decision": "rejected", "reason": "No"})["incident_id"] is None
+
+
+def test_a_failed_approval_changes_nothing(call):
+    call("engineer", "POST", "/approvals/APR-9003/decision", 404, json={"decision": "approved"})
+    status = {a["id"]: a["status"] for a in call("operator", "GET", "/approvals")["items"]}
+    assert status["APR-9003"] == "pending"
+
+
+def test_rules(call):
+    rule = call("admin", "POST", "/automations", 201, json={
+        "name": "Night", "trigger": "anomaly_detected", "min_score": 0.7, "action": "start_agent_run"})
+    assert rule["is_enabled"] is False
+    call("admin", "PATCH", f"/automations/{rule['id']}", json={"is_enabled": True})
+    listed = {r["id"]: r for r in call("operator", "GET", "/automations")["items"]}
+    assert listed[rule["id"]]["is_enabled"] is True
+    assert call("operator", "GET", f"/automations/{rule['id']}/runs") == {"items": []}
+    call("admin", "PATCH", "/automations/RUL-999999", 404, json={"is_enabled": True})
+
+
+def test_reads_match_the_contract(call):
+    row = call("operator", "GET", "/inspections")["items"][0]
+    assert {"id", "asset_name", "score", "threshold", "is_anomaly", "heatmap_url"} <= row.keys()
+    assert [s["step_no"] for s in call("operator", "GET", "/agent/runs/RUN-9001")["steps"]] == [1, 2]
+    assert call("operator", "GET", "/experiments")["items"][0]["image_auroc"] == 0.5
+    assert call("operator", "GET", "/documents") == {"items": []}
+    assert call("operator", "GET", "/agent/runs")["items"][0]["id"] == "RUN-9001"
+
+
+def test_dashboard_matches_the_records(call):
+    data = call("operator", "GET", "/dashboard/summary")
+    incidents = call("operator", "GET", "/incidents")["items"]
+    active = [i for i in incidents if i["status"] != "resolved"]
+    assert data["active_incidents"] == len(active) == sum(data["severity"].values())
+    assert data["machines"] == len(call("operator", "GET", "/assets")["items"])
+    assert data["anomalies"] == 1
+    assert sum(d["normal"] + d["anomalous"] for d in data["daily"]) == 2
+    assert 1 <= len(data["activity"]) <= 6
+
+
+def test_unbuilt_features_say_so(call):
+    for path in ("/inspections/image", "/inspections/video", "/documents", "/assistant/ask", "/agent/runs"):
+        assert call("admin", "POST", path, 503)["code"] == "not_available"
+
+
+def test_the_database_protects_itself():
+    assert psql("update public.audit_logs set actor = 'x'").returncode != 0
+    assert psql("delete from public.audit_logs").returncode != 0
+    assert psql("truncate public.audit_logs").returncode != 0
+    for role in ("anon", "authenticated"):
+        for sql in ("select * from public.incidents", "select * from public.profiles",
+                    "select public.dashboard_summary()"):
+            result = psql(f"set role {role}; {sql}")
+            assert result.returncode != 0 and "permission denied" in result.stderr, (role, sql)
+    unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "
+                       "and relkind = 'r' and not relrowsecurity")
+    assert unprotected.returncode == 0 and "OPEN:" not in unprotected.stdout

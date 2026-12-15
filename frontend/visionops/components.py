@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from .config import MAX_IMAGE_MB, label
+from .config import CATEGORIES, MAX_IMAGE_MB, label
 from .data import ApiError, get_provider
 
 SEVERITY_BADGES = {
@@ -112,11 +112,31 @@ def download_csv(rows: list[dict], name: str) -> None:
     )
 
 
+@st.dialog("Add machine")
+def add_machine() -> None:
+    name = st.text_input("Name", max_chars=120, placeholder="For example: Bottling line 1")
+    category = st.selectbox(
+        "Product it makes", [c for group in CATEGORIES.values() for c in group],
+        format_func=lambda c: c.replace("_", " ").capitalize(),
+        help="Products in the MVTec AD and VisA datasets, because each model is fitted on one of them.",
+    )
+    location = st.text_input("Location", max_chars=120)
+    if st.button("Save machine", type="primary"):
+        if name.strip():
+            act(lambda: get_provider().create_asset(
+                {"name": name.strip(), "category": category, "location": location.strip()}), "Machine added.")
+        else:
+            st.error("Give the machine a name.")
+
+
 def asset_picker(key: str) -> dict | None:
-    """Let the user choose the machine. The model follows from its product category."""
+    """Let the user choose or add a machine. The model follows from its product category."""
     assets = load(get_provider().assets, f"assets_{key}", "Loading machines")
     if not assets:
         empty_state("No machines yet", "Add a machine before running an inspection.")
+    if st.button("Add machine", key=f"add_{key}", icon=":material/add:"):
+        add_machine()
+    if not assets:
         return None
     return st.selectbox(
         "Machine", assets, key=f"asset_{key}",

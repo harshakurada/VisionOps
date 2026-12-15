@@ -216,6 +216,14 @@ class SampleProvider:
         }
 
     # Session-only edits
+    def create_asset(self, payload):
+        if payload["name"] in [a["name"] for a in self.store.assets]:
+            raise ApiError("A machine with that name already exists.")
+        asset = {**payload, "id": f"SAMPLE-AST-{len(self.store.assets) + 1:02}"}
+        self.store.assets.append(asset)
+        self.store.log("Machine added", asset["id"])
+        return asset
+
     def create_incident(self, payload):
         now = datetime.now(timezone.utc).isoformat()
         incident = {
