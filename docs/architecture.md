@@ -90,7 +90,7 @@ M6 also needs M1. M7 needs M3, M5 and M6.
 - Groq: language model. Kaggle: experiments. GitHub: code, tests, deployment.
 
 ## Database schema
-Every table has `id` (uuid) and `created_at`. "->" means a link to another table.
+This is a summary; `database/migrations/` is the exact definition. "->" means a link to another table.
 
 **People and equipment**
 - `profiles`: user_id -> login user, full_name, role (operator / engineer / admin)
@@ -113,14 +113,14 @@ Every table has `id` (uuid) and `created_at`. "->" means a link to another table
 - `approvals`: run_id, action, payload_json, status, reviewer_id, reason, decided_at
 
 **Operations**
-- `incidents`: title, description, severity, status, asset_id, inspection_id, approval_id, assignee_id
-- `incident_events`: incident_id, actor_id, event_type, old_value, new_value
-- `automation_rules`: name, trigger, condition_json, action, is_enabled
+- `incidents`: title, description, severity, status, asset_id, inspection_id, approval_id, assignee
+- `incident_events`: incident_id, actor, event
+- `automation_rules`: name, trigger, min_score, action, is_enabled
 - `automation_runs`: rule_id, inspection_id, agent_run_id, status, error
 
 **Evidence**
 - `experiments`: dataset, category, method, seed, config_json, metrics_json, notebook_url, commit_sha
-- `audit_logs`: actor_id, actor_type, action, target_type, target_id, request_id, details_json
+- `audit_logs`: actor_id, actor, action, target_id, request_id
 
 **Rules**
 - Row-level security is on for every table, with no direct browser access.

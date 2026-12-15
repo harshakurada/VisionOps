@@ -20,3 +20,18 @@ In preview mode the app checks and previews images but gives no verdict. The sam
 
 ## 7. Frontend built before the backend (2026-12-15)
 The approved plan put login, database and the API in Module 1. The frontend was built first instead, so those parts move to the next module. Sign-in and the API client are written and tested against simulated replies, not a real server.
+
+## 8. Database changes happen in SQL functions (2026-12-15)
+Each write and its audit entry are saved together, so one can never exist without the other. The backend calls these functions through Supabase's REST interface, which avoids storing the database password anywhere.
+
+## 9. The first account becomes the admin (2026-12-15)
+This avoids a manual setup step. Sign-ups should be turned off before the first account is created. Later accounts start as operators.
+
+## 10. Readable IDs (2026-12-15)
+Records use IDs such as `INC-0001` because people read and say them. They are not secret: every request still needs a login.
+
+## 11. Unbuilt features return a clear error (2026-12-15)
+Inspection, document, assistant and agent actions answer "not built yet" (status 503) instead of a placeholder result.
+
+## 12. Simpler tables than first designed (2026-12-15)
+Incident history stores one readable sentence per event. Rules store `min_score` directly, because only one rule type exists. Assignees are plain names for now.

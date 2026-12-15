@@ -1,6 +1,6 @@
 # API contract used by the frontend
 
-The backend must provide these replies. Base path: `/api/v1`. Every request carries `Authorization: Bearer <Supabase access token>`.
+The backend provides these replies. Base path: `/api/v1`. Every request carries `Authorization: Bearer <Supabase access token>`.
 
 ## Conventions
 
@@ -33,6 +33,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 
 | Endpoint | Sends |
 | --- | --- |
+| `POST /assets` | `name`, `category`, `location` (admin) |
 | `POST /incidents` | `title`, `asset_id`, `severity`, `description` |
 | `PATCH /incidents/{id}` | `status`, `severity`, `assignee` |
 | `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason` |
@@ -49,4 +50,6 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 - Severity: `low`, `medium`, `high`, `critical`
 - Incident status: `open`, `scheduled`, `in_progress`, `resolved`
 
-The frontend checks file type and size for convenience only. The backend must check everything again, including roles.
+Lists return the newest 500 records. `GET /health` needs no login. `GET /me` returns `id`, `name` and `role`.
+
+The frontend checks input for convenience only. The backend checks everything again, including roles. See setup.md for who can do what.

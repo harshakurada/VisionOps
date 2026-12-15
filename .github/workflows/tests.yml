@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip, cache-dependency-path: frontend/requirements.txt }
       - run: pip install -q -r frontend/requirements.txt pytest==9.1.1
       - run: set -o pipefail; pytest -q tests/test_frontend.py 2>&1 | tee out.txt
@@ -40,8 +40,8 @@ jobs:
       DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
       POSTGREST_URL: http://localhost:3000
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
       - run: pip install -q -r backend/requirements.txt pytest==9.1.1
       - name: Set up the database
@@ -58,7 +58,10 @@ jobs:
           docker logs rest 2>&1 | tee -a out.txt; exit 1
       - name: Test
         shell: bash
-        run: set -o pipefail; pytest -q tests/test_backend.py 2>&1 | tee out.txt
+        run: |
+          set -o pipefail
+          pytest -q tests/test_backend.py 2>&1 | tee out.txt
+          echo "::notice::Backend tests: $(tail -1 out.txt)"
       - if: failure()
         run: python -c "$SHOW_FAILURE"
 
@@ -73,8 +76,8 @@ jobs:
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       COLUMNS: 200
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - name: Check the Modal codes
         run: |

@@ -11,3 +11,9 @@
 - Checked screenshots at desktop size in light and dark, and at phone size. Fixed a wrapped dashboard tile, cut-off labels, thick bars and a chart label that crossed the data.
 - The webcam was tested with a simulated camera only. A real camera still needs a check.
 - Not tested: a real backend, a real Supabase sign-in, video playback, and Streamlit Community Cloud.
+
+## 2026-12-15: Module 2, backend, database and login
+- Wrote the database (18 tables), the FastAPI backend and automatic deployment to Modal.
+- Added an "Add machine" option to the app, because a new database starts empty.
+- Tested the API in GitHub Actions against real Postgres and PostgREST: login tokens, roles, every write, audit protection and blocked direct access.
+- Those tests imitate Supabase's accounts and gateway. The real project is checked after setup.

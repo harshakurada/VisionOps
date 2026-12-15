@@ -10,11 +10,11 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | --- | --- |
 | Architecture | Done: [docs/architecture.md](docs/architecture.md) |
 | Frontend, 12 screens | Working prototype with labelled sample data |
-| Backend API, database, login | Not built yet |
+| Backend API, database, login | Built and tested. Setup steps: [docs/setup.md](docs/setup.md) |
 | Anomaly detection model | Not built yet. No model results exist so far. |
 | RAG assistant, agent, automation | Not built yet |
 
-Until the backend is connected, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
+Without a backend URL, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
 
 ## Try it without installing anything
 
@@ -25,9 +25,9 @@ Until the backend is connected, the app shows made-up records whose IDs start wi
 
 No secrets are needed for the sample-data preview.
 
-## Connect the backend later
+## Connect the backend
 
-In the Streamlit app settings, open **Secrets** and add the three names listed in [.streamlit/secrets.toml.example](.streamlit/secrets.toml.example). Once `VISIONOPS_API_URL` is set, the app asks for sign-in and uses the API described in [docs/api-contract.md](docs/api-contract.md).
+Follow [docs/setup.md](docs/setup.md). Once `VISIONOPS_API_URL` is set, the app asks for sign-in and uses the API described in [docs/api-contract.md](docs/api-contract.md).
 
 Never put the Supabase secret key or the Groq key in Streamlit. They belong to the backend.
 
@@ -43,6 +43,9 @@ frontend/visionops/
   data/provider.py            chooses sample data or the API
   data/sample.py              sample records
   data/api.py                 API client
+backend/modal_app.py          runs the API on Modal
+backend/visionops_api/        login checks, routes, database access
+database/migrations/          database setup script
 tests/                        automated tests
 docs/                         architecture, API contract, decisions, diary
 ```
@@ -51,9 +54,9 @@ Screens never call a service directly. They ask `get_provider()`, so connecting 
 
 ## Tests
 
-GitHub Actions runs the tests on every push. They open all 12 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
+GitHub Actions runs the tests on every push. The backend tests need Postgres and PostgREST, which the workflow starts. The frontend tests open all 12 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
 
 ```
 pip install -r frontend/requirements.txt pytest
-pytest tests
+pytest tests/test_frontend.py
 ```
