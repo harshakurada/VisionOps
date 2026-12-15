@@ -74,7 +74,7 @@ M6 also needs M1. M7 needs M3, M5 and M6.
 - **Supabase:** Postgres, login, files and vector search in one free account.
 - **pgvector over FAISS/ChromaDB:** Modal shuts down when idle, so a separate index would have to be saved and reloaded. pgvector keeps text, embeddings and citations in one database.
 - **Custom tool loop over LangGraph:** we need about six tools, a step limit and an approval pause. A small loop is easier to test and explain.
-- **PatchCore as main model:** pretrained features plus a memory of normal samples, so no long training. PaDiM is the baseline and EfficientAD the speed comparison.
+- **PatchCore as main model:** pretrained features plus a memory of normal samples, so no long training. PaDiM is the baseline.
 - **bge-small embeddings:** small enough for CPU, so searches use none of the LLM quota.
 - **Groq behind an adapter:** the provider can change without touching the agent or RAG code.
 

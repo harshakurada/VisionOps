@@ -9,13 +9,12 @@ METRICS = {
     "image_auroc": "Image AUROC", "image_ap": "Image average precision", "image_f1": "Image F1",
     "pixel_auroc": "Pixel AUROC", "pixel_aupro": "Pixel AUPRO", "pixel_ap": "Pixel average precision",
 }
-ACCURACY = "Image and pixel AUROC, AUPRO, AP, F1"
+ACCURACY = "Image and pixel AUROC, AUPRO, AP, F1, latency"
 PLAN = [
     ("Anomaly detection", "PaDiM baseline on MVTec AD", ACCURACY, "Module 2"),
     ("Anomaly detection", "PatchCore on MVTec AD", ACCURACY, "Module 2"),
     ("Anomaly detection", "PatchCore on VisA", ACCURACY, "Module 10"),
-    ("Anomaly detection", "EfficientAD speed comparison", "Accuracy and latency", "Module 10"),
-    ("Ablation", "Backbone, layers, memory size, resolution", "Change against PatchCore", "Module 10"),
+    ("Ablation", "Backbone, layers, memory size, resolution on MVTec AD", "Change against PatchCore", "Module 10"),
     ("Retrieval and answers", "Keyword, vector and combined search", "Recall@5, MRR, citations", "Module 5"),
     ("Agent", "About 40 task scenarios", "Completion, tool use, unapproved actions", "Module 7"),
 ]

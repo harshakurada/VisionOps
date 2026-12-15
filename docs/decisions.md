@@ -35,3 +35,6 @@ Inspection, document, assistant and agent actions answer "not built yet" (status
 
 ## 12. Simpler tables than first designed (2026-12-15)
 Incident history stores one readable sentence per event. Rules store `min_score` directly, because only one rule type exists. Assignees are plain names for now.
+
+## 13. Research scope trimmed (2026-12-15)
+Dropped the EfficientAD comparison and the VisA ablations to protect the 30-day schedule. PaDiM, PatchCore on both datasets, MVTec AD ablations, and the RAG and agent evaluations stay. Latency is still measured for PaDiM and PatchCore.
