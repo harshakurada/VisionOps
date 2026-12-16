@@ -25,7 +25,13 @@ def unpack(dataset: str, work: Path) -> Path:
     facts, archive, root = DATASETS[dataset], work / "archive.tar", work / dataset
     root.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {facts['name']}", flush=True)
-    download(facts["archive_url"], archive, facts["archive_sha256"])
+    try:
+        download(facts["archive_url"], archive, facts["archive_sha256"])
+    except httpx.HTTPStatusError as error:
+        if "mirror_url" not in facts:
+            raise
+        print(f"The publisher answered {error.response.status_code}. Using the copy", flush=True)
+        download(facts["mirror_url"], archive, facts["archive_sha256"])
     print("Fingerprint matches. Unpacking", flush=True)
     subprocess.run(["tar", "xf", str(archive), "-C", str(root), "--no-same-owner"], check=True,
                    env={"XZ_OPT": "-T0", "PATH": "/usr/bin:/bin"})

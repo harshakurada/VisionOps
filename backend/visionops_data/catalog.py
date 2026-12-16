@@ -9,6 +9,9 @@ DATASETS = {
         "citation": "P. Bergmann, M. Fauser, D. Sattlegger, C. Steger. MVTec AD: A Comprehensive Real-World "
                     "Dataset for Unsupervised Anomaly Detection. CVPR, 2019.",
         "archive_url": "https://mvtec-datasets.com/datasets/mvtec_anomaly_detection/mvtec_anomaly_detection.tar.xz",
+        # An exact public copy, for when the publisher refuses cloud machines. Same fingerprint check
+        "mirror_url": "https://huggingface.co/datasets/micguida1/mvtech_anomaly_detection/resolve/main/"
+                      "mvtec_anomaly_detection.tar.xz",
         "archive_sha256": "cf4313b13603bec67abb49ca959488f7eedce2a9f7795ec54446c649ac98cd3d",
         "categories": ["bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut", "pill",
                        "screw", "tile", "toothbrush", "transistor", "wood", "zipper"],

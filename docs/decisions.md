@@ -64,4 +64,4 @@ Tuning a threshold on test images gives a better F1 that a factory could never r
 The architecture planned Supabase storage. The volume needs no extra key or setup and leaves the 1 GB Supabase limit for manuals. Pictures are only served to signed-in users.
 
 ## 22. Models are fitted on GitHub's machines, replacing decision 19 (2026-12-16)
-Modal disabled our workspace during the first fitting run, and the project has no budget. GitHub's standard machines are free for public repositories and have 4 CPUs and 16 GB of memory. Each one downloads the dataset from its publisher and checks the fingerprint, as before. Library versions still match the live service.
+Modal disabled our workspace during the first fitting run, and the project has no budget. GitHub's standard machines are free for public repositories and have 4 CPUs and 16 GB of memory. Each one downloads the dataset and checks its fingerprint, as before. MVTec's server refuses GitHub's machines, so MVTec AD comes from a public Hugging Face copy with the identical fingerprint. Library versions still match the live service.

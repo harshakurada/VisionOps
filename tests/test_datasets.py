@@ -157,3 +157,22 @@ def test_store_stays_inside_its_folder(mvtec):
     with pytest.raises(NotPrepared):
         store.index("mvtec_ad")
     assert calls == [1]
+
+
+def test_copy_is_used_only_when_the_publisher_refuses(tmp_path, monkeypatch):
+    import httpx
+
+    from visionops_data import fetch
+
+    asked = []
+
+    def refuse(url, target, sha256):
+        asked.append((url, sha256))
+        request = httpx.Request("GET", url)
+        raise httpx.HTTPStatusError("refused", request=request, response=httpx.Response(403, request=request))
+
+    monkeypatch.setattr(fetch, "download", refuse)
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch.unpack("mvtec_ad", tmp_path)
+    facts = fetch.DATASETS["mvtec_ad"]
+    assert asked == [(facts["archive_url"], facts["archive_sha256"]), (facts["mirror_url"], facts["archive_sha256"])]

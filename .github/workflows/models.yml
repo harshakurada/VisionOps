@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 
-concurrency: models
+concurrency: { group: models, cancel-in-progress: true }  # newer code replaces an older run
 
 jobs:
   fit:
