@@ -7,7 +7,7 @@ The backend provides these replies. Base path: `/api/v1`. Every request carries 
 - Lists: `{"items": [...]}`
 - Times: ISO 8601 in UTC, such as `2026-12-15T10:30:00+00:00`
 - Errors: `{"error": {"code": "...", "message": "...", "request_id": "..."}}`. The message is shown to the user.
-- File links (`file_url`, `heatmap_url`): short-lived links, or `null`
+- `heatmap_url`: a path below the base path that needs the same login, or `null`
 
 ## Reads
 
@@ -18,6 +18,9 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /dashboard/summary` | `machines`, `active_incidents`, `anomalies`, `pending_maintenance`, `resolved_incidents`, `severity` (name to count), `daily` (`date`, `normal`, `anomalous`), `activity` (audit entries) |
 | `GET /assets` | `id`, `name`, `category`, `location` |
 | `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `heatmap_url` |
+| `GET /inspections/{id}` | the same, plus `latency_ms`, `details` (`distance`, `distance_threshold`, `above_normal`, `normal_images`, `regions`) and `model` (`method`, `category`, `dataset`, `metrics`). Each region has `x`, `y`, `width`, `height`, `area` as shares of the image, and `score`. |
+| `GET /inspections/{id}/file` | A JPEG. `view` is `original` or `heatmap` |
+| `GET /models` | the active model of each category: `method`, `category`, `dataset`, `metrics` |
 | `GET /documents` | `id`, `title`, `license`, `pages`, `status`, `created_at` |
 | `GET /agent/runs` | `id`, `goal`, `status`, `created_at` |
 | `GET /agent/runs/{id}` | the same, plus `steps` (`step_no`, `tool`, `status`) |
@@ -26,7 +29,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `assignee`, `events` (`created_at`, `actor`, `event`) |
 | `GET /automations` | `id`, `name`, `trigger`, `min_score`, `action`, `is_enabled` |
 | `GET /automations/{id}/runs` | `created_at`, `inspection_id`, `status` |
-| `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured `image_auroc`, `image_ap`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `pixel_ap` |
+| `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured metric, such as `image_auroc`, `image_precision`, `image_recall`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `latency_ms` |
 | `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` |
 
 | `GET /datasets` | `id`, `name`, `license`, `license_url`, `source_url`, `citation`, `summary`, `prepared_at` |
@@ -45,7 +48,9 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason` |
 | `POST /automations` | `name`, `trigger`, `min_score`, `action`, `is_enabled` |
 | `PATCH /automations/{id}` | `is_enabled` |
-| `POST /inspections/image` | form: `file`, `asset_id`, `source` (`image` or `webcam`). Returns an inspection. |
+| `POST /inspections/image` | form: `file`, `asset_id`, `source` (`image` or `webcam`). Returns the saved inspection plus `heatmap` (base64 JPEG). |
+| `POST /dataset-images/{id}/inspect` | nothing. Checks a public test image without saving. Adds `truth` (`is_anomaly`, `defect_type`, `has_mask`). |
+| `POST /experiments/import` | nothing (admin). Loads the newest measured results and makes their models active. |
 | `POST /inspections/video` | form: `file`, `asset_id`. Returns `id` and `status` straight away. |
 | `POST /documents` | form: `file`, `title`, `license` |
 | `POST /assistant/ask` | `question`, `conversation_id`. Returns `answer`, `conversation_id`, `citations` (`title`, `page`). |

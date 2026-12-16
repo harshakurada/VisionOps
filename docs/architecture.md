@@ -1,6 +1,6 @@
 # VisionOps AI: technical architecture
 
-Approved 2026-12-15. This is the target design. See the README for what is built so far.
+Approved 2026-12-15. This is the target design; [decisions.md](decisions.md) records later changes. See the README for what is built so far.
 
 The module numbers below are from the original plan. The frontend was built first; login, the database and the API follow (see decision 7).
 

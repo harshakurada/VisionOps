@@ -214,7 +214,7 @@ def inspection_result(result: dict, original: bytes | None = None, truth_picture
                 st.metric("Distance from normal", f"{details['distance'] / details['distance_threshold']:.2f}x",
                           width="content", help="The model's raw distance, divided by its threshold.")
             if details.get("above_normal") is not None:
-                st.metric("More unusual than", f"{details['above_normal']:.0%}", width="content",
+                st.metric("More unusual than", f"{details['above_normal']:.0%} of normal", width="content",
                           help=f"Share of {details['normal_images']} held-out normal images that scored lower.")
             if model.get("category"):
                 st.metric("Category", label(model["category"]), width="content")

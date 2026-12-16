@@ -304,7 +304,7 @@ def test_checking_a_dataset_image(monkeypatch):
     button(app, "Run inspection").click().run()
     assert not app.exception, app.exception
     shown = {m.label: m.value for m in app.metric}
-    assert shown == {"Anomaly score": "0.80", "Distance from normal": "1.50x", "More unusual than": "100%",
+    assert shown == {"Anomaly score": "0.80", "Distance from normal": "1.50x", "More unusual than": "100% of normal",
                      "Category": "Bottle"}
     assert any("Model is wrong" in b.value or "model is wrong" in b.value for b in app.markdown)
     app.run()

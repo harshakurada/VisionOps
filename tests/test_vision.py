@@ -51,8 +51,9 @@ def test_pro_matches_its_definition():
     assert metrics.aupro(masks, maps) == pytest.approx(slow_pro(masks, maps), abs=0.005)
     assert metrics.aupro(masks, masks + maps / 100) == pytest.approx(1)
     many = np.zeros((20, 48, 48), np.uint8)
-    many[:, 4:44:8, 4:44:8] = 1  # 500 separate defects, enough for chance to even out
-    assert metrics.aupro(many, rng.random(many.shape)) == pytest.approx(0.15, abs=0.03)  # guessing
+    many[:, 4:44:8, 4:44:8] = 1
+    guesses = [metrics.aupro(many, np.random.default_rng(seed).random(many.shape)) for seed in range(40)]
+    assert np.mean(guesses) == pytest.approx(0.15, abs=0.01)  # guessing scores half the limit
 
 
 def test_pro_counts_small_defects_equally():

@@ -47,3 +47,18 @@ Neither dataset ships one. We hold out 20% of each category's training images, c
 
 ## 16. Whole image resized, no centre crop (2026-12-15)
 Many papers resize and then crop the centre. A crop can remove a defect at the edge, so we resize the whole image to 256 x 256. Results may therefore differ slightly from published ones.
+
+## 17. PatchCore live, PaDiM as baseline, AnomalyCLIP studied only (2026-12-16)
+PatchCore is the base paper's method and needs only the normal images we already have. AnomalyCLIP needs none, but its authors report lower accuracy for it than for PatchCore on both datasets. See [vision-model.md](vision-model.md).
+
+## 18. The model runs in its own service (2026-12-16)
+PyTorch makes a server slow to start. Keeping it apart from the API means only inspections wait for it.
+
+## 19. Models are fitted on Modal, not Kaggle (2026-12-16)
+The images are already there, and neither method needs a GPU. Fitting and live inspection use the same image and library versions.
+
+## 20. Thresholds come from normal images only (2026-12-16)
+Tuning a threshold on test images gives a better F1 that a factory could never reach. We accept the lower, honest number and report the tuned one separately as `image_f1_best`.
+
+## 21. Photos and heatmaps stay on a private Modal volume (2026-12-16)
+The architecture planned Supabase storage. The volume needs no extra key or setup and leaves the 1 GB Supabase limit for manuals. Pictures are only served to signed-in users.

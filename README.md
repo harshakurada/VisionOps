@@ -12,7 +12,8 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Frontend, 13 screens | Working prototype with labelled sample data |
 | Backend API, database, login | Built and tested. Setup steps: [docs/setup.md](docs/setup.md) |
 | Datasets (MVTec AD, VisA) | Pipeline and Datasets page built: [docs/datasets.md](docs/datasets.md) |
-| Anomaly detection model | Not built yet. No model results exist so far. |
+| Anomaly detection (PatchCore, PaDiM) | Built: [method](docs/vision-model.md), [measured results](docs/model-report.md) |
+| Video inspection | Not built yet |
 | RAG assistant, agent, automation | Not built yet |
 
 Without a backend URL, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
@@ -48,6 +49,8 @@ backend/modal_app.py          runs the API on Modal
 backend/visionops_api/        login checks, routes, database access
 backend/data_app.py           prepares the datasets on Modal
 backend/visionops_data/       dataset index, checks, preprocessing, report
+backend/train_app.py          fits and evaluates the models on Modal
+backend/visionops_vision/     detectors, metrics, heatmaps, live inspection
 database/migrations/          database setup scripts, run in number order
 tests/                        automated tests
 docs/                         architecture, API contract, decisions, diary

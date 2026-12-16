@@ -44,13 +44,20 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 1. The **Prepare datasets** workflow on GitHub runs by itself when the pipeline changes. It must finish once.
 2. In the app, open **Datasets** and click **Load MVTec AD records** and **Load VisA records**. This needs the admin account.
 
+## 6. Load the anomaly models
+
+1. In Supabase, run [003_vision.sql](../database/migrations/003_vision.sql) the same way as the earlier scripts.
+2. The **Fit models** workflow on GitHub must have finished once. It runs by itself when the vision code changes.
+3. In the app, open **Analytics and Research** and click **Load latest results**. This needs the admin account.
+4. Open **Visual Inspection**, choose **Use a dataset test image**, and click **Run inspection**.
+
 ## Roles
 
 | Action | Operator | Engineer | Admin |
 | --- | --- | --- | --- |
 | View pages, run inspections, report incidents | Yes | Yes | Yes |
 | Update incidents, decide approvals, add documents, start agent runs | No | Yes | Yes |
-| Add machines, load datasets, manage rules, view audit logs | No | No | Yes |
+| Add machines, load datasets and models, manage rules, view audit logs | No | No | Yes |
 
 ## Deployment
 
