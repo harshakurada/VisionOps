@@ -1,7 +1,9 @@
 """Video Inspection: check frames sampled from a short clip."""
 import streamlit as st
 
-from visionops.components import asset_picker, empty_state, page_header, run_inspection, section
+from visionops.components import (
+    asset_picker, empty_state, inspection_result, page_header, run_inspection, section,
+)
 from visionops.config import MAX_UPLOAD_MB, MAX_VIDEO_SECONDS, VIDEO_TYPES
 from visionops.data import get_provider
 
@@ -19,16 +21,17 @@ with left:
     run_slot = st.container()
 
 with right:
-    section("Preview and result")
+    section("Preview")
     if upload:
         st.video(upload)
     else:
         empty_state("No video selected", "Choose a clip to preview it here.", ":material/movie:")
-    result_slot = st.container()
 
 if upload:
     with run_slot:
-        run_inspection(
+        result = run_inspection(
             lambda: provider.inspect_video(upload.name, upload.getvalue(), upload.type, asset["id"]),
-            ready=asset is not None, key="video", result_slot=result_slot,
+            ready=asset is not None, key="video", signature=f"{upload.file_id} {asset and asset['id']}",
         )
+    if result:
+        inspection_result(result)

@@ -1,4 +1,5 @@
 """Runs every screen in every state, plus the main interactions and the API client."""
+import base64
 import io
 import json
 import sys
@@ -74,7 +75,7 @@ def test_sample_mode_has_no_metrics_and_no_fake_ai():
     provider = SampleProvider(SampleStore())
     assert provider.experiments() == [] and provider.datasets() == []
     assert all(r["heatmap_url"] is None for r in provider.inspections())
-    for action in (provider.ask, provider.inspect_image, provider.inspect_video,
+    for action in (provider.ask, provider.inspect_image, provider.inspect_dataset_image, provider.load_results, provider.inspect_video,
                    provider.upload_document, provider.start_agent_run):
         with pytest.raises(NotConnected):
             action("anything")
@@ -253,3 +254,66 @@ def test_datasets_page_with_a_backend(monkeypatch, tab):
     shown = [s.value for s in app.subheader]
     assert {"Samples": "Defective", "Browse images": "0.png", "Statistics": "Images in each category",
             "About and checks": "Quality checks"}[tab] in shown
+
+
+# Inspection results ---------------------------------------------------------
+
+RESULT = {
+    "status": "completed", "score": 0.8, "threshold": 0.5, "is_anomaly": True, "latency_ms": 10,
+    "details": {"distance": 3.0, "distance_threshold": 2.0, "above_normal": 1.0, "normal_images": 40, "regions": [
+        {"x": 0.1, "y": 0.2, "width": 0.2, "height": 0.2, "area": 0.03, "score": 0.8}]},
+    "model": {"method": "PatchCore", "category": "bottle", "dataset": "mvtec_ad",
+              "metrics": {"image_precision": 0.9, "image_recall": 0.8}},
+}
+
+
+def inspection_reply(request: httpx.Request) -> httpx.Response:
+    path = request.url.path.removeprefix("/api/v1/")
+    encoded = base64.b64encode(png((64, 64))).decode()
+    if path.startswith("inspections/") and path.endswith("/file"):
+        return httpx.Response(200, content=png((64, 64)))
+    if path.endswith("/inspect"):
+        return httpx.Response(200, json={**RESULT, "heatmap": encoded, "truth": {
+            "is_anomaly": False, "defect_type": None, "has_mask": True}})
+    row = {**RESULT, "id": "INS-0001", "created_at": "2026-01-01T00:00:00+00:00", "asset_id": "AST-0001",
+           "asset_name": "Line 1", "source": "image", "heatmap_url": "inspections/INS-0001/file?view=heatmap"}
+    if path == "inspections":
+        return httpx.Response(200, json={"items": [row]})
+    if path == "inspections/INS-0001":
+        return httpx.Response(200, json=row)
+    if path == "assets":
+        return httpx.Response(200, json={"items": [{"id": "AST-0001", "name": "Line 1", "category": "bottle"}]})
+    return dataset_reply(request)
+
+
+def live_view(monkeypatch, name: str) -> AppTest:
+    monkeypatch.setenv("VISIONOPS_API_URL", "https://api.test/api/v1")
+    original = ApiProvider.__init__
+    monkeypatch.setattr(ApiProvider, "__init__", lambda self, url, token=None: original(
+        self, url, token, httpx.MockTransport(inspection_reply)))
+    app = AppTest.from_file(str(FRONTEND / f"views/{name}.py"), default_timeout=60)
+    app.session_state["access_token"] = "t"
+    app.run()
+    assert not app.exception, app.exception
+    return app
+
+
+def test_checking_a_dataset_image(monkeypatch):
+    app = live_view(monkeypatch, "visual_inspection")
+    app.segmented_control[0].set_value("Use a dataset test image").run()
+    button(app, "Run inspection").click().run()
+    assert not app.exception, app.exception
+    shown = {m.label: m.value for m in app.metric}
+    assert shown == {"Anomaly score": "0.80", "Distance from normal": "1.50x", "More unusual than": "100%",
+                     "Category": "Bottle"}
+    assert any("Model is wrong" in b.value or "model is wrong" in b.value for b in app.markdown)
+    app.run()
+    assert app.metric  # the result stays when the page refreshes
+    app.selectbox[2].select("normal").run()
+    assert button(app, "Run inspection")
+
+
+def test_reviewing_a_saved_inspection(monkeypatch):
+    app = live_view(monkeypatch, "anomaly_analysis")
+    assert "Anomaly score" in [m.label for m in app.metric]
+    assert any("flagged 80% of the defective ones" in c.value for c in app.caption)

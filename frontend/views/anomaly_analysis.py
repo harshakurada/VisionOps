@@ -1,8 +1,10 @@
 """Anomaly Analysis: look into one inspection and its machine's history."""
+import base64
+
 import streamlit as st
 
 from visionops import charts
-from visionops.components import empty_state, load, page_header, section, status_badge, table
+from visionops.components import empty_state, inspection_result, load, page_header, section, status_badge, table
 from visionops.data import get_provider
 
 provider = get_provider()
@@ -30,22 +32,25 @@ table(shown, {"id": "Inspection", "created_at": "Time (UTC)", "asset_name": "Mac
 by_id = {r["id"]: r for r in shown}
 chosen = by_id[st.selectbox("Inspection to review", list(by_id), width=260)]
 
-left, right = st.columns([1, 1.3])
-with left.container(border=True):
+if provider.live and chosen.get("heatmap_url"):
     section(chosen["id"])
-    status_badge(chosen["status"])
-    if chosen.get("score") is not None:
-        one, two = st.columns(2)
-        one.metric("Anomaly score", f"{chosen['score']:.2f}")
-        two.metric("Threshold", f"{chosen['threshold']:.2f}" if chosen.get("threshold") is not None else "-",
-                   help="Scores at or above this are flagged.")
-    if chosen.get("heatmap_url"):
-        st.image(chosen["heatmap_url"], caption="Where the model saw something unusual")
-    elif provider.live:
-        empty_state("No heatmap", "The model did not save one for this inspection.", ":material/gradient:")
-    else:
-        empty_state("No heatmap", "Heatmaps come from the anomaly model, so sample records have none.",
-                    ":material/gradient:")
+    full = load(lambda: provider.inspection(chosen["id"]), "inspection", "Loading the inspection")
+    original, heatmap = (load(lambda: provider.inspection_picture(chosen["id"], view), f"picture_{view}",
+                              "Loading pictures") for view in ("original", "heatmap"))
+    inspection_result({**full, "heatmap": base64.b64encode(heatmap)}, original)
+    right = st.container()
+else:
+    left, right = st.columns([1, 1.3])
+    with left.container(border=True):
+        section(chosen["id"])
+        status_badge(chosen["status"])
+        if chosen.get("score") is not None:
+            one, two = st.columns(2)
+            one.metric("Anomaly score", f"{chosen['score']:.2f}")
+            two.metric("Threshold", f"{chosen['threshold']:.2f}" if chosen.get("threshold") is not None else "-",
+                       help="Scores at or above this are flagged.")
+        empty_state("No heatmap", "The model did not save one for this inspection." if provider.live else
+                    "Heatmaps come from the anomaly model, so sample records have none.", ":material/gradient:")
 with right.container(border=True):
     section(f"Score history: {chosen['asset_name']}", "All inspections of this machine")
     history = [r for r in rows if r["asset_id"] == chosen["asset_id"] and r.get("score") is not None]

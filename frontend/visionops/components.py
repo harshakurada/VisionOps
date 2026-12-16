@@ -1,4 +1,5 @@
 """Reusable interface parts. Screens are built from these."""
+import base64
 import io
 
 import pandas as pd
@@ -168,35 +169,83 @@ def needs_backend(what: str) -> None:
         st.caption(f":material/link_off: {what} is not connected yet, so this is turned off.")
 
 
-def inspection_result(result: dict) -> None:
+def _quality(model: dict) -> str:
+    """One sentence on how the model did on its public test images."""
+    metrics = model.get("metrics") or {}
+    if metrics.get("image_precision") is None or metrics.get("image_recall") is None:
+        return ""
+    return (f"On this category's public test images it flagged {metrics['image_recall']:.0%} of the defective ones, "
+            f"and {metrics['image_precision']:.0%} of the images it flagged were really defective.")
+
+
+def inspection_result(result: dict, original: bytes | None = None, truth_picture: bytes | None = None) -> None:
     """Show a result returned by the backend. Never called with sample data."""
     with st.container(border=True):
         if result.get("score") is None:
             status_badge(result.get("status") or "processing")
             st.caption(f"Inspection {result.get('id', '')} is saved. Follow it in Anomaly Analysis.")
             return
-        anomaly = result.get("is_anomaly")
-        st.badge(
-            "Anomaly detected" if anomaly else "Looks normal",
-            color="red" if anomaly else "green",
-            icon=":material/warning:" if anomaly else ":material/check:",
-        )
-        st.metric("Anomaly score", f"{result['score']:.2f}")
-        if result.get("heatmap_url"):
-            st.image(result["heatmap_url"], caption="Heatmap from the anomaly model")
+        anomaly, details, model = result.get("is_anomaly"), result.get("details") or {}, result.get("model") or {}
+        with st.container(horizontal=True):
+            st.badge(
+                "Anomaly detected" if anomaly else "Looks normal",
+                color="red" if anomaly else "green",
+                icon=":material/warning:" if anomaly else ":material/check:",
+            )
+            if truth := result.get("truth"):
+                right = truth["is_anomaly"] == anomaly
+                st.badge("Matches the dataset's label" if right else "The model is wrong here",
+                         color="gray" if right else "orange", icon=":material/fact_check:")
+
+        pictures = [(original, "Original")]
+        if result.get("heatmap"):
+            pictures.append((base64.b64decode(result["heatmap"]), "Anomaly map" + (
+                ". White lines mark the abnormal regions" if details.get("regions") else "")))
+        if truth_picture:
+            pictures.append((truth_picture, "Dataset's ground truth, in red"))
+        pictures = [p for p in pictures if p[0]]
+        for column, (content, caption) in zip(st.columns(max(2, len(pictures))), pictures):
+            column.image(content, caption=caption, width="stretch")
+
+        with st.container(key=f"facts_{result.get('id', 'result')}", horizontal=True, gap="large"):
+            st.metric("Anomaly score", f"{result['score']:.2f}", width="content",
+                      help="0.50 is the decision line. This is not a probability of a defect.")
+            if details.get("distance_threshold"):
+                st.metric("Distance from normal", f"{details['distance'] / details['distance_threshold']:.2f}x",
+                          width="content", help="The model's raw distance, divided by its threshold.")
+            if details.get("above_normal") is not None:
+                st.metric("More unusual than", f"{details['above_normal']:.0%}", width="content",
+                          help=f"Share of {details['normal_images']} held-out normal images that scored lower.")
+            if model.get("category"):
+                st.metric("Category", label(model["category"]), width="content")
+        if details.get("regions"):
+            table([{"region": i, "score": r["score"], "area": f"{r['area']:.2%}",
+                    "place": f"{r['x'] + r['width'] / 2:.0%} from the left, {r['y'] + r['height'] / 2:.0%} from the top"}
+                   for i, r in enumerate(details["regions"], 1)],
+                  {"region": "Region", "score": "Score", "area": "Share of image", "place": "Centre"},
+                  f"regions_{result.get('id', 'result')}")
+        if model:
+            st.caption(f"{model['method']} fitted on normal {label(model['category']).lower()} images. "
+                       f"{_quality(model)} It finds what looks unusual, not what caused it. A person should "
+                       "confirm the result.")
 
 
-def run_inspection(send, ready: bool, key: str, result_slot) -> None:
-    """The Run button shared by the three inspection screens. The result goes in result_slot."""
+def run_inspection(send, ready: bool, key: str, signature: str) -> dict | None:
+    """The Run button shared by the inspection screens. Returns the result for this exact input, if any.
+
+    The result is remembered, so using another control on the page does not clear it.
+    """
     live = get_provider().live
     if st.button("Run inspection", type="primary", disabled=not (live and ready), key=f"run_{key}",
                  icon=":material/center_focus_strong:"):
+        st.session_state.pop(f"result_{key}", None)
         try:
-            with st.spinner("Inspecting..."):
-                result = send()
+            with st.spinner("Inspecting. The first one can take a minute while the model starts..."):
+                st.session_state[f"result_{key}"] = (signature, send())
         except ApiError as error:
             st.error(str(error))
-        else:
-            with result_slot:
-                inspection_result(result)
+            if error.request_id:
+                st.caption(f"Request ID: {error.request_id}")
     needs_backend("The anomaly model")
+    saved = st.session_state.get(f"result_{key}")
+    return saved[1] if saved and saved[0] == signature else None

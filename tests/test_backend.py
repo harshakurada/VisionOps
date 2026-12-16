@@ -19,6 +19,7 @@ from PIL import Image  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
+from visionops_api.files import FileStore  # noqa: E402
 from visionops_api.main import create_app  # noqa: E402
 from visionops_data.store import DatasetStore  # noqa: E402
 
@@ -59,7 +60,24 @@ def volume(tmp_path_factory):
 def client(volume):
     keys = SimpleNamespace(get_signing_key_from_jwt=lambda t: SimpleNamespace(key=KEY.public_key()))
     db = Database(os.environ["POSTGREST_URL"], "test-key")
-    return TestClient(create_app(db, TokenVerifier(URL, keys), DatasetStore(volume)))
+    return TestClient(create_app(
+        db, TokenVerifier(URL, keys), DatasetStore(volume), dataset_files=FileStore(volume),
+        model_files=FileStore(volume), files=FileStore(volume), inspector=stand_in_model))
+
+
+def stand_in_model(content, weights_path):
+    """Tests the API around the model. The real model is tested in test_vision.py and in Modal."""
+    if weights_path == "broken.npz":
+        raise RuntimeError("no server")
+    Image.open(io.BytesIO(content)).verify()
+    return {"score": 0.8, "threshold": 0.5, "is_anomaly": True, "latency_ms": 12, "heatmap": photo((8, 8), "JPEG"),
+            "details": {"distance": 3.0, "distance_threshold": 2.0, "regions": []}}
+
+
+def photo(size=(100, 80), kind="PNG", **options) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size).save(out, kind, **options)
+    return out.getvalue()
 
 
 @pytest.fixture
@@ -220,8 +238,82 @@ def test_dashboard_matches_the_records(call):
 
 
 def test_unbuilt_features_say_so(call):
-    for path in ("/inspections/image", "/inspections/video", "/documents", "/assistant/ask", "/agent/runs"):
+    for path in ("/inspections/video", "/documents", "/assistant/ask", "/agent/runs"):
         assert call("admin", "POST", path, 503)["code"] == "not_available"
+
+
+def result(category, weights, method="PatchCore"):
+    return {"dataset": "mvtec_ad", "category": category, "method": method, "seed": 0, "config": {},
+            "commit_sha": "abc", "metrics": {"image_auroc": 0.9, "image_precision": 0.8, "image_recall": 0.7},
+            "model": {"weights_path": weights, "threshold": 2.0} if weights else None}
+
+
+def publish(volume, *items):
+    (volume / "results.json").write_text(json.dumps({"run": "r1", "commit_sha": "abc", "items": items}))
+
+
+def send_photo(call, status=201, content=None, **data):
+    return call("operator", "POST", "/inspections/image", status, data={"asset_id": "AST-9001", **data},
+                files={"file": ("p.png", photo() if content is None else content, "image/png")})
+
+
+def test_inspection_life(client, call, volume):
+    assert send_photo(call, 503)["code"] == "no_model"
+    assert call("admin", "POST", "/experiments/import", 503)["code"] == "no_results"
+    publish(volume, result("bottle", "old.npz"), result("bottle", None, "PaDiM"))
+    call("engineer", "POST", "/experiments/import", 403)
+    assert call("admin", "POST", "/experiments/import") == {"run": "r1", "results": 2}
+    publish(volume, result("bottle", "new.npz"), result("bottle", None, "PaDiM"))
+    for _ in range(2):  # loading again must not add duplicates
+        call("admin", "POST", "/experiments/import")
+    assert len([e for e in call("operator", "GET", "/experiments")["items"] if e["commit_sha"] == "abc"]) == 2
+    assert [m["category"] for m in call("operator", "GET", "/models")["items"]] == ["bottle"]
+    assert psql("select 'ACTIVE:' || weights_path from public.model_versions where is_active").stdout.count(
+        "ACTIVE:new.npz") == 1
+
+    made = send_photo(call, source="webcam")
+    assert (made["source"], made["score"], made["is_anomaly"], made["asset_name"]) == (
+        "webcam", 0.8, True, "Test machine")
+    assert made["model"]["metrics"]["image_auroc"] == 0.9 and made["heatmap"]
+    saved = call("operator", "GET", f"/inspections/{made['id']}")
+    assert saved["details"]["distance"] == 3.0 and saved["heatmap_url"].endswith("view=heatmap")
+    assert "heatmap_path" not in saved
+    headers = {"Authorization": f"Bearer {token('operator')}"}
+    for view, size in (("original", (100, 80)), ("heatmap", (8, 8))):
+        reply = client.get(f"/api/v1/inspections/{made['id']}/file", params={"view": view}, headers=headers)
+        assert Image.open(io.BytesIO(reply.content)).size == size
+    call("operator", "GET", "/inspections/INS-9001/file", 404)
+    assert call("admin", "GET", "/audit-logs")["items"][0]["action"] == "Inspection completed"
+
+
+def test_unusable_photos_are_refused(call):
+    send_photo(call, 422, b"not an image")
+    send_photo(call, 422, photo(kind="GIF"))
+    send_photo(call, 422, photo((20, 200)))
+    send_photo(call, 413, b"0" * (10 * 1024 * 1024 + 1))
+    send_photo(call, 404, asset_id="AST-0000")
+    send_photo(call, 422, asset_id="eq.1")
+
+
+def test_sideways_phone_photos_are_turned():
+    from visionops_api.inspection_routes import checked_photo
+
+    tag = Image.Exif()
+    tag[274] = 6
+    content, small = checked_photo(photo((100, 80), "JPEG", exif=tag))
+    assert Image.open(io.BytesIO(content)).size == Image.open(io.BytesIO(small)).size == (80, 100)
+    plain = photo()
+    assert checked_photo(plain)[0] == plain  # an upright photo reaches the model unchanged
+
+
+def test_a_failed_model_saves_nothing(call, volume):
+    before = len(call("operator", "GET", "/inspections")["items"])
+    publish(volume, result("bottle", "broken.npz"))
+    call("admin", "POST", "/experiments/import")
+    assert send_photo(call, 503)["code"] == "model_unavailable"
+    publish(volume, result("bottle", "new.npz"))
+    call("admin", "POST", "/experiments/import")
+    assert len(call("operator", "GET", "/inspections")["items"]) == before
 
 
 def test_datasets(client, call):
@@ -243,6 +335,11 @@ def test_datasets(client, call):
     assert found["total"] == 1 and found["items"][0]["filename"] == "0.png"
     assert call("operator", "GET", "/datasets/mvtec_ad/images?offset=50") == {"items": [], "total": 3}
     call("operator", "GET", "/datasets/mvtec_ad/images?category=a.b", 422)
+
+    checked = call("operator", "POST", f"/dataset-images/{found['items'][0]['id']}/inspect")
+    assert checked["truth"] == {"is_anomaly": True, "defect_type": "wick,spot (a)", "has_mask": True}
+    fitted = call("operator", "GET", "/datasets/mvtec_ad/images?split=train")["items"][0]
+    assert call("operator", "POST", f"/dataset-images/{fitted['id']}/inspect", 409)["code"] == "not_a_test_image"
 
     path = f"/api/v1/dataset-images/{found['items'][0]['id']}/file"
     headers = {"Authorization": f"Bearer {token('operator')}"}
@@ -267,7 +364,9 @@ def test_the_database_protects_itself():
         for sql in ("select * from public.incidents", "select * from public.profiles",
                     "select * from public.dataset_images", "select * from public.dataset_stats",
                     "select public.dashboard_summary()",
-                    "select public.load_dataset(null, '{}', '[]', '')"):
+                    "select public.load_dataset(null, '{}', '[]', '')",
+                    "select public.load_results(null, '[]', '', '')",
+                    "select public.save_inspection(null, '{}', '')"):
             result = psql(f"set role {role}; {sql}")
             assert result.returncode != 0 and "permission denied" in result.stderr, (role, sql)
     unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "

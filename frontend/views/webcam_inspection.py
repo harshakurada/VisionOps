@@ -1,7 +1,9 @@
 """Webcam Inspection: check a snapshot from the browser camera."""
 import streamlit as st
 
-from visionops.components import asset_picker, check_image, empty_state, page_header, run_inspection, section
+from visionops.components import (
+    asset_picker, check_image, empty_state, inspection_result, page_header, run_inspection, section,
+)
 from visionops.data import get_provider
 
 provider = get_provider()
@@ -17,19 +19,21 @@ with left:
 
 photo = None
 with right:
-    section("Snapshot and result")
+    section("Snapshot")
     if camera_on:
         photo = st.camera_input("Snapshot", label_visibility="collapsed")
     else:
         empty_state("Camera is off", "Turn it on to take a snapshot.", ":material/no_photography:")
-    result_slot = st.container()
 
 if photo:
     if problem := check_image(photo.getvalue()):
         run_slot.error(problem)
     else:
         with run_slot:
-            run_inspection(
+            result = run_inspection(
                 lambda: provider.inspect_image(photo.name, photo.getvalue(), photo.type, asset["id"], "webcam"),
-                ready=asset is not None, key="webcam", result_slot=result_slot,
+                ready=asset is not None, key="webcam", signature=f"{photo.file_id} {asset and asset['id']}",
             )
+        if result:
+            section("Result")
+            inspection_result(result, photo.getvalue())

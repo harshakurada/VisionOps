@@ -162,6 +162,12 @@ class SampleProvider:
     def inspections(self):
         return self._read(self.store.inspections)
 
+    def inspection(self, inspection_id):
+        return self._find(self.store.inspections, inspection_id)
+
+    def models(self):
+        return self._read([])  # real fitted models only
+
     def documents(self):
         return self._read(self.store.documents)
 
@@ -278,4 +284,4 @@ class SampleProvider:
     def _unavailable(self, *args, **kwargs):
         raise NotConnected(NOT_CONNECTED)
 
-    inspect_image = inspect_video = upload_document = ask = start_agent_run = _unavailable
+    inspect_image = inspect_dataset_image = inspect_video = load_results = upload_document = ask = start_agent_run = _unavailable

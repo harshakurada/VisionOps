@@ -92,10 +92,10 @@ def images_by_category(frame: pd.DataFrame, key: str) -> None:
     _show(fig, key, 28 * len(frame) + 70)
 
 
-def experiment_metric(rows: list[dict], metric: str, key: str) -> None:
+def experiment_metric(rows: list[dict], metric: str, key: str, digits: int = 3) -> None:
     """Mean of one measured metric per method. Only called with imported results."""
     means = pd.DataFrame(rows).groupby("method")[metric].mean().sort_values()
-    _ranked_bars(means.index, means.tolist(), key, digits=3)
+    _ranked_bars(means.index, means.tolist(), key, digits=digits)
 
 
 def score_history(rows: list[dict], threshold: float | None, key: str) -> None:

@@ -65,8 +65,27 @@ jobs:
       - if: failure()
         run: python -c "$SHOW_FAILURE"
 
+  vision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: >-
+          pip install -q torch==2.14.1+cpu torchvision==0.29.1+cpu numpy==2.5.2 pillow==12.3.0 scipy==1.18.1
+          scikit-learn==1.10.0 pytest==9.1.1 --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q -rs tests/test_vision.py 2>&1 | tee out.txt
+          echo "::notice::Vision tests: $(tail -1 out.txt)"
+      - if: failure()
+        run: python -c "$SHOW_FAILURE"
+
   deploy:
-    needs: [frontend, backend]
+    needs: [frontend, backend, vision]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

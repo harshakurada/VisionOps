@@ -58,23 +58,6 @@ def add_asset(request: Request, body: NewAsset, user: Admin):
     return {"id": new_id, **body.model_dump()}
 
 
-# Inspections ----------------------------------------------------------------
-
-INSPECTION = "id,created_at,asset_id,source,status,score,threshold,is_anomaly,assets(name)"
-
-
-@router.get("/inspections")
-def inspections(request: Request, user: AnyUser):
-    rows = db(request).select("inspections", select=INSPECTION, **NEWEST)
-    return {"items": [{**with_asset_name(r), "heatmap_url": None} for r in rows]}
-
-
-@router.post("/inspections/image")
-@router.post("/inspections/video")
-def inspect(user: AnyUser):
-    raise not_built("The anomaly model")
-
-
 # Knowledge and agent --------------------------------------------------------
 
 @router.get("/documents")

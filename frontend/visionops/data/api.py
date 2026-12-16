@@ -65,6 +65,15 @@ class ApiProvider:
     def inspections(self):
         return self._items("inspections")
 
+    def inspection(self, inspection_id):
+        return self._send("GET", f"inspections/{inspection_id}")
+
+    def inspection_picture(self, inspection_id, view="original") -> bytes:
+        return self._request("GET", f"inspections/{inspection_id}/file", params={"view": view}).content
+
+    def models(self):
+        return self._items("models")
+
     def documents(self):
         return self._items("documents")
 
@@ -113,6 +122,9 @@ class ApiProvider:
     def load_dataset(self, dataset_id):
         return self._send("POST", f"datasets/{dataset_id}/load")
 
+    def load_results(self):
+        return self._send("POST", "experiments/import")
+
     def create_asset(self, payload):
         return self._send("POST", "assets", json=payload)
 
@@ -139,6 +151,9 @@ class ApiProvider:
             "POST", "inspections/image",
             files={"file": (name, content, mime)}, data={"asset_id": asset_id, "source": source},
         )
+
+    def inspect_dataset_image(self, image_id):
+        return self._send("POST", f"dataset-images/{image_id}/inspect")
 
     def inspect_video(self, name, content, mime, asset_id):
         return self._send(
