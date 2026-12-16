@@ -26,3 +26,10 @@
 - Result: both archives matched their fingerprints and published totals. All 16,175 images and 2,458 masks opened, with no size mismatches, empty masks or byte-identical copies.
 - VisA defects are very small: the median one covers 0.19% of the image, against 1.54% in MVTec AD. At 256 pixels the smallest shrink to a pixel or two, so resolution is worth testing in the ablation.
 - The tests caught a paging error before deployment: asking past the last page failed instead of returning an empty list.
+
+## 2026-12-16: Module 3, anomaly detection
+- Built PatchCore (the base paper's method) and the PaDiM baseline, with metrics, heatmaps and live inspection. AnomalyCLIP was studied but not run.
+- The first fitting run failed: it used up the $1 of free monthly credit on our Modal account, and Modal switched the backend off too. The plan had wrongly assumed $30.
+- Moved fitting to GitHub's free machines. MVTec's server refused them, so MVTec AD comes from a public copy with the identical fingerprint.
+- Measured image AUROC: PatchCore 98.1 on MVTec AD and 91.3 on VisA, PaDiM 90.3 and 83.7. Weakest categories for PatchCore: macaroni2 (64.1) and capsules (73.1), both with tiny defects.
+- Moved the backend into the Streamlit app, with models in a GitHub release and photos in Supabase storage.

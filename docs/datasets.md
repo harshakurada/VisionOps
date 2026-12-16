@@ -13,14 +13,16 @@ The measured numbers and quality checks are in [dataset-report.md](dataset-repor
 ## Pipeline
 
 ```
-Publisher -> Modal: download -> check fingerprint -> unpack -> open every image and mask
-          -> compare totals with the published ones -> split -> private volume + index + report
+Publisher or exact copy -> GitHub's machine: download -> check fingerprint -> unpack -> open every image and mask
+          -> compare totals with the published ones -> split -> fit and evaluate -> previews + index + report
 Admin clicks "Load records" -> index -> database table -> Datasets page
 ```
 
-- Code: `backend/data_app.py` and `backend/visionops_data/`. It runs on Modal through the **Prepare datasets** workflow.
+- Code: `backend/fit.py` and `backend/visionops_data/`. It runs in the **Fit models** workflow.
 - If the fingerprint or the totals are wrong, the pipeline stops and saves nothing.
-- Images are never stored on a laptop, in the database or, apart from the small sample sheets below, in this repository.
+- The originals are never stored on a laptop, in the database or in this repository.
+- The website shows reduced copies, at most 640 pixels wide or high, from this repository's releases. Each release names the authors and licence. MVTec AD copies stay under CC BY-NC-SA 4.0.
+- Test images are also kept at the model's own 256 x 256 input size without loss, so checking one on the website gives the evaluated verdict.
 
 ## Splits
 

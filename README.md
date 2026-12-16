@@ -16,7 +16,7 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Video inspection | Not built yet |
 | RAG assistant, agent, automation | Not built yet |
 
-Without a backend URL, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
+Without its secrets, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
 
 ## Try it without installing anything
 
@@ -29,9 +29,9 @@ No secrets are needed for the sample-data preview.
 
 ## Connect the backend
 
-Follow [docs/setup.md](docs/setup.md). Once `VISIONOPS_API_URL` is set, the app asks for sign-in and uses the API described in [docs/api-contract.md](docs/api-contract.md).
+Follow [docs/setup.md](docs/setup.md). Once the secrets are set, the app asks for sign-in and uses the API described in [docs/api-contract.md](docs/api-contract.md).
 
-Never put the Supabase secret key or the Groq key in Streamlit. They belong to the backend.
+The backend runs inside the Streamlit app. Keep its keys in Streamlit's secrets, never in this repository.
 
 ## Code layout
 
@@ -45,11 +45,10 @@ frontend/visionops/
   data/provider.py            chooses sample data or the API
   data/sample.py              sample records
   data/api.py                 API client
-backend/modal_app.py          runs the API on Modal
-backend/visionops_api/        login checks, routes, database access
-backend/data_app.py           prepares the datasets on Modal
+backend/visionops_api/        login checks, routes, database and file access
+backend/release.json          where the published models are, with their fingerprints
 backend/visionops_data/       dataset index, checks, preprocessing, report
-backend/fit.py                fits and evaluates the models on GitHub's machines
+backend/fit.py                prepares the datasets, then fits and evaluates the models on GitHub's machines
 backend/visionops_vision/     detectors, metrics, heatmaps, live inspection
 database/migrations/          database setup scripts, run in number order
 tests/                        automated tests

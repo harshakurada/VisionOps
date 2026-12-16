@@ -64,4 +64,13 @@ Tuning a threshold on test images gives a better F1 that a factory could never r
 The architecture planned Supabase storage. The volume needs no extra key or setup and leaves the 1 GB Supabase limit for manuals. Pictures are only served to signed-in users.
 
 ## 22. Models are fitted on GitHub's machines, replacing decision 19 (2026-12-16)
-Modal disabled our workspace during the first fitting run, and the project has no budget. GitHub's standard machines are free for public repositories and have 4 CPUs and 16 GB of memory. Each one downloads the dataset and checks its fingerprint, as before. MVTec's server refuses GitHub's machines, so MVTec AD comes from a public Hugging Face copy with the identical fingerprint. Library versions still match the live service.
+Modal disabled our workspace during the first fitting run, and the project has no budget. GitHub's standard machines are free for public repositories and have 4 CPUs and 16 GB of memory. Each one downloads the dataset and checks its fingerprint, as before. MVTec's server refuses GitHub's machines, so MVTec AD comes from a public Hugging Face copy with the identical fingerprint. Library versions still match the live app.
+
+## 23. The backend runs inside the Streamlit app, replacing decisions 14, 18 and 21 (2026-12-16)
+Our Modal account gets $1 of free compute a month, not the $30 we planned with, and shuts off when it is used up. Hugging Face now charges for Docker Spaces. Streamlit allows up to 2.7 GB of memory, which is enough for both parts.
+
+- FastAPI is still the only way to the data and still checks every token and role. It listens only inside the app's own machine.
+- The Supabase secret key moves to Streamlit's secrets. It stays on the server. The cost is that screens and backend now share one machine, so a break-in to one would reach the other.
+- Models and dataset previews come from a GitHub release and are checked against fingerprints kept in the code.
+- Inspected photos go to a private Supabase bucket, because the app's own disk is wiped when it restarts.
+- `VISIONOPS_API_URL` still works, so the backend can move to its own server later without code changes.

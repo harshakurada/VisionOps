@@ -63,7 +63,7 @@ Both rules were fixed before any test result was seen. Test images never influen
 
 1. The API checks the login, file type, size and dimensions.
 2. It finds the active model for the machine's product category.
-3. It sends the photo to the vision service on Modal, which runs the steps above on 4 CPU cores.
+3. The vision code, in the same app, runs the steps above on at most 2 CPU cores, one photo at a time.
 4. The photo, heatmap, score, regions and audit entry are saved. The page shows the photo and map side by side.
 
 During fitting, each saved model is loaded again by the same service code and must give the evaluated scores, so the website and the report cannot drift apart.
@@ -96,7 +96,7 @@ During fitting, each saved model is loaded again by the same service code and mu
 
 ## Run it again
 
-The **Fit models** workflow runs on GitHub's own machines, which are free for public repositories. It splits the categories over 7 machines and keeps the fitted models as run artifacts for 90 days. Once those are on the backend's host, an admin opens **Analytics and Research** and clicks **Load latest results**.
+The **Fit models** workflow runs on GitHub's own machines, which are free for public repositories. It splits the categories over 7 machines and publishes the fitted models as a GitHub release, with their fingerprints in `backend/release.json`. The website downloads each file when it is first needed and checks its fingerprint. After a new run is merged, an admin opens **Analytics and Research** and clicks **Load latest results**.
 
 ## Sources
 

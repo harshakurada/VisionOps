@@ -2,10 +2,10 @@
 
 Everything happens in the browser. Never put a secret key in this repository or in a chat.
 
-## 1. Accounts and codes
+## 1. Accounts
 
-- **Modal** secret named `visionops`, with `SUPABASE_URL` and `SUPABASE_SECRET_KEY`.
-- **GitHub** repository secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`.
+- **Supabase** for the database, login and private files.
+- **Streamlit Community Cloud** for the app. The backend runs inside it, so no other server is needed.
 
 ## 2. Create the database
 
@@ -15,7 +15,7 @@ Everything happens in the browser. Never put a secret key in this repository or 
 
 Run it only once. If it fails, nothing is changed, so it is safe to fix the cause and run it again.
 
-Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables.
+Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos.
 
 ## 3. Create your login
 
@@ -34,22 +34,23 @@ update public.profiles set role = 'engineer' where name = 'their-name';
 In the Streamlit app, open **Settings > Secrets** and paste this with your own values:
 
 ```toml
-VISIONOPS_API_URL = "https://harshakurada--visionops-api.us-east.modal.run/api/v1"
 SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
+SUPABASE_SECRET_KEY = "sb_secret_..."
 ```
+
+The secret key is in Supabase under **Settings > API Keys**. It is used only on the server, never in a visitor's browser. Paste it only into Streamlit's secrets, then reboot the app. If `VISIONOPS_API_URL` is still there, it is ignored.
 
 ## 5. Load the datasets
 
-1. The **Prepare datasets** workflow on GitHub runs by itself when the pipeline changes. It must finish once.
-2. In the app, open **Datasets** and click **Load MVTec AD records** and **Load VisA records**. This needs the admin account.
+In the app, open **Datasets** and click **Load MVTec AD records** and **Load VisA records**. This needs the admin account.
 
 ## 6. Load the anomaly models
 
-1. In Supabase, run [003_vision.sql](../database/migrations/003_vision.sql) the same way as the earlier scripts.
-2. The **Fit models** workflow on GitHub must have finished once. Its fitted models and `results.json` must then be copied to the host that runs the backend. This step is not automated yet.
-3. In the app, open **Analytics and Research** and click **Load latest results**. This needs the admin account.
-4. Open **Visual Inspection**, choose **Use a dataset test image**, and click **Run inspection**.
+1. Open **Analytics and Research** and click **Load latest results**. This needs the admin account.
+2. Open **Visual Inspection**, choose **Use a dataset test image**, and click **Run inspection**. The first one is slower, because the model has to be downloaded.
+
+The **Fit models** workflow on GitHub publishes the models. It only has to run again when the method changes.
 
 ## Roles
 
@@ -61,4 +62,4 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 
 ## Deployment
 
-Every push to `main` runs the tests. If they pass, GitHub Actions deploys the backend to Modal and checks that it answers.
+Every push runs the tests. Streamlit updates the app from `main` by itself, so check that the tests are green before merging. After a backend change, reboot the app from its menu so it loads the new code.
