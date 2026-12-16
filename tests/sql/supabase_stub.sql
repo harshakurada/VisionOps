@@ -12,3 +12,7 @@ create table auth.users (
 );
 -- An account that exists before the migration runs
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-00000000000a', 'admin@example.test');
+create schema storage;
+create table storage.buckets (
+  id text primary key, name text not null, public boolean, file_size_limit bigint, allowed_mime_types text[]
+);

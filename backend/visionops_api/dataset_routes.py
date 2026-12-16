@@ -14,7 +14,7 @@ DatasetId = Annotated[str, Path(pattern=r"^[a-z0-9_]{1,40}$")]
 IMAGE = ("id,dataset_id,category,path,filename,split,official_split,label,defect_type,mask_share,"
          "width,height,bytes,sha256,problems")
 NOT_PREPARED = Problem(503, "dataset_not_prepared",
-                       "The dataset files are not ready. Run the Prepare datasets workflow on GitHub.")
+                       "The dataset files could not be loaded. Try again in a minute.")
 
 
 @router.get("/datasets")
@@ -28,7 +28,7 @@ def load_dataset(request: Request, dataset_id: DatasetId, user: Admin):
     if dataset_id not in DATASETS:
         raise Problem(404, "not_found", "That dataset does not exist.")
     try:
-        index = request.app.state.datasets.index(dataset_id)
+        index = request.app.state.research.index(dataset_id)
     except NotPrepared:
         raise NOT_PREPARED from None
     facts = {key: DATASETS[dataset_id][key] for key in ("name", "license", "license_url", "source_url", "citation")}
@@ -74,7 +74,7 @@ def dataset_image_file(
     if view != "original" and row["label"] == "anomaly" and not row["mask_path"]:
         raise Problem(404, "no_mask", "The dataset has no ground-truth mask for this image.")
     try:
-        content = request.app.state.datasets.picture(row["dataset_id"], row["path"], row["mask_path"], view, size)
+        content = request.app.state.research.picture(row["dataset_id"], row["path"], row["mask_path"], view, size)
     except NotPrepared:
         raise NOT_PREPARED from None
     return Response(content, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

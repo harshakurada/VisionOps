@@ -89,7 +89,7 @@ def run_category(dataset: str, category: str, rows: list[dict], root: Path, mode
 def check_serving(models: Path, path: str, root: Path, rows: list[dict], scores: list[float], threshold: float,
                   backbone, count: int = 6) -> None:
     """The saved model, used the way the website uses it, must give the evaluated verdicts."""
-    inspector = Inspector(models, backbone=backbone)
+    inspector = Inspector(models.joinpath, backbone)
     for i in np.linspace(0, len(rows) - 1, count).astype(int):
         found = inspector.inspect((root / rows[i]["path"]).read_bytes(), path)
         close = abs(found["details"]["distance"] - scores[i]) <= 0.001 * max(1.0, scores[i])

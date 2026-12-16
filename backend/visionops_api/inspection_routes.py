@@ -1,6 +1,5 @@
 """Anomaly inspection. Every verdict here comes from the fitted model, never from a language model."""
 import io
-import json
 import logging
 import uuid
 from base64 import b64encode
@@ -8,6 +7,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, Path, Request, Response, UploadFile
 from PIL import Image, ImageOps
+
+from visionops_data.store import NotPrepared
 
 from .auth import Admin, AnyUser
 from .errors import Problem, not_built
@@ -55,13 +56,12 @@ def active_model(request: Request, category: str) -> dict:
     return rows[0]
 
 
-def run_model(request: Request, content: bytes, model: dict) -> dict:
+def run_model(request: Request, content: bytes, model: dict, picture: bytes | None = None) -> dict:
     try:
-        return request.app.state.inspector(content, model["weights_path"])
-    except Exception as error:  # the service may be starting, busy or out of reach
+        return request.app.state.inspector(content, model["weights_path"], picture)
+    except Exception as error:  # its file may not have downloaded
         log.exception("Vision service failed, request %s", request.state.request_id)
-        raise Problem(503, "model_unavailable", "The anomaly model did not answer. It may be starting up, so try "
-                                                "again in a minute.") from error
+        raise Problem(503, "model_unavailable", "The anomaly model could not be used. Try again in a minute.") from error
 
 
 def described(model: dict | None) -> dict | None:
@@ -88,12 +88,9 @@ def models(request: Request, user: AnyUser):
 def import_results(request: Request, user: Admin):
     """Copy the measured results and fitted models into the database, and make those models active."""
     try:
-        results = json.loads(request.app.state.model_files.read("results.json"))
-    except Problem as problem:
-        if problem.status != 404:
-            raise
-        raise Problem(503, "no_results", "The models have not been fitted yet. Run the Fit models workflow on "
-                                         "GitHub.") from None
+        results = request.app.state.research.results()
+    except NotPrepared:
+        raise Problem(503, "no_results", "The model results could not be loaded. Try again in a minute.") from None
     total = db(request).call("load_results", p_actor=user.id, p_results=results["items"], p_run=results["run"],
                              p_request_id=request.state.request_id)
     return {"run": results["run"], "results": total}
@@ -133,7 +130,7 @@ def inspect_image(
     asset = db(request).one("assets", "machine", id=f"eq.{asset_id}", select="category")
     model = active_model(request, asset["category"])
     result = run_model(request, content, model)
-    name = f"inspections/{uuid.uuid4().hex}"
+    name = uuid.uuid4().hex
     heatmap = result.pop("heatmap")
     request.app.state.files.save({f"{name}-original.jpg": small, f"{name}-heatmap.jpg": heatmap})
     new_id = db(request).call("save_inspection", p_actor=user.id, p_request_id=request.state.request_id, p_inspection={
@@ -156,7 +153,11 @@ def inspect_dataset_image(request: Request, user: AnyUser, image_id: Annotated[i
         raise Problem(409, "not_a_test_image", "The model was fitted with this image, so checking it proves "
                                                "nothing. Choose a test image.")
     model = active_model(request, row["category"])
-    result = run_model(request, request.app.state.dataset_files.read(f"{row['dataset_id']}/{row['path']}"), model)
+    try:
+        content, picture = request.app.state.research.test_image(row["dataset_id"], row["path"])
+    except NotPrepared:
+        raise Problem(503, "dataset_not_prepared", "This image could not be loaded. Try again in a minute.") from None
+    result = run_model(request, content, model, picture)
     return {**result, "heatmap": b64encode(result["heatmap"]).decode(), "status": "completed",
             "model": described(model),
             "truth": {"is_anomaly": row["label"] == "anomaly", "defect_type": row["defect_type"],

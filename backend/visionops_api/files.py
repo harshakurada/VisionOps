@@ -1,37 +1,37 @@
-"""Reads and writes private files on a Modal volume."""
-from pathlib import Path
-from threading import Lock
+"""Keeps inspected photos and heatmaps in a private Supabase storage bucket."""
+import logging
+
+import httpx
 
 from .errors import Problem
 
+log = logging.getLogger("visionops")
+BUCKET = "inspections"  # created by database/migrations/003_vision.sql
+
 
 class FileStore:
-    def __init__(self, root, refresh=lambda: None, commit=lambda: None):
-        self._root, self._refresh, self._commit = Path(root).resolve(), refresh, commit
-        self._lock = Lock()  # a refresh during a write could lose the new file
+    def __init__(self, supabase_url: str, secret_key: str, transport=None):
+        self._client = httpx.Client(base_url=f"{supabase_url}/storage/v1/object/{BUCKET}/",
+                                    headers={"apikey": secret_key}, timeout=30, transport=transport)
 
-    def _path(self, name: str) -> Path:
-        path = (self._root / name).resolve()
-        if not path.is_relative_to(self._root):
-            raise Problem(404, "not_found", "That file does not exist.")
-        return path
+    def _request(self, method: str, name: str, **kwargs) -> httpx.Response:
+        try:
+            return self._client.request(method, name, **kwargs)
+        except httpx.HTTPError as error:
+            log.error("File storage unreachable: %s", type(error).__name__)
+            raise Problem(503, "storage_unavailable", "The file storage could not be reached. Try again.") from None
 
     def save(self, contents: dict[str, bytes]) -> None:
-        with self._lock:
-            for name, content in contents.items():
-                path = self._path(name)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(content)
-            self._commit()
+        for name, content in contents.items():
+            response = self._request("POST", name, content=content, headers={"Content-Type": "image/jpeg"})
+            if response.is_error:
+                log.error("File storage error %s: %s", response.status_code, response.text[:300])
+                raise Problem(503, "storage_error", "The photo could not be saved. Check that the newest database "
+                                                    "script from the setup guide has been run.")
 
     def read(self, name: str) -> bytes:
-        path = self._path(name)
-        if not path.is_file():
-            try:
-                with self._lock:
-                    self._refresh()  # another server may have written it
-            except RuntimeError:  # the volume is busy
-                raise Problem(503, "file_busy", "The file is not ready yet. Try again.") from None
-            if not path.is_file():
-                raise Problem(404, "not_found", "That file does not exist.")
-        return path.read_bytes()
+        response = self._request("GET", name)
+        if response.is_error:
+            log.error("File storage error %s: %s", response.status_code, response.text[:300])
+            raise Problem(404, "not_found", "That picture could not be found.")
+        return response.content

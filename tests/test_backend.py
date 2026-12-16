@@ -1,6 +1,5 @@
 """Runs the API against a real Postgres and PostgREST. GitHub Actions provides both."""
 import io
-import json
 import os
 import subprocess
 import sys
@@ -8,6 +7,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 jwt = pytest.importorskip("jwt")
@@ -21,7 +21,8 @@ from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
 from visionops_api.files import FileStore  # noqa: E402
 from visionops_api.main import create_app  # noqa: E402
-from visionops_data.store import DatasetStore  # noqa: E402
+from visionops_data.images import render  # noqa: E402
+from visionops_data.store import NotPrepared  # noqa: E402
 
 URL = "https://project.test"
 KEY = ec.generate_private_key(ec.SECP256R1())
@@ -36,9 +37,8 @@ def token(who: str, key=KEY, **changes) -> str:
 
 
 @pytest.fixture(scope="module")
-def volume(tmp_path_factory):
-    """A stand-in for the Modal volume, holding three generated pictures."""
-    root = tmp_path_factory.mktemp("volume")
+def research():
+    """A stand-in for the published files, with three generated pictures. The real one is in test_datasets.py."""
     shared = {"category": "bottle", "width": 80, "height": 60, "bytes": 10, "sha256": "x", "problems": [],
               "mode": "RGB", "defect_type": None, "mask_path": None, "mask_share": None, "label": "normal"}
     rows = [
@@ -47,26 +47,44 @@ def volume(tmp_path_factory):
         {**shared, "path": "bottle/test/crack/0.png", "official_split": "test", "split": "test", "label": "anomaly",
          "defect_type": "wick,spot (a)", "mask_path": "bottle/mask.png", "mask_share": 0.1},
     ]
-    for path in [r["path"] for r in rows] + ["bottle/mask.png"]:
-        (root / "mvtec_ad" / path).parent.mkdir(parents=True, exist_ok=True)
-        Image.new("L" if "mask" in path else "RGB", (80, 60), 1).save(root / "mvtec_ad" / path)
-    (root / "index").mkdir()
-    (root / "index/mvtec_ad.json").write_text(json.dumps({
-        "id": "mvtec_ad", "prepared_at": "2026-01-01T00:00:00+00:00", "summary": {"images": 3}, "images": rows}))
-    return root
+    indexes = {"mvtec_ad": {"id": "mvtec_ad", "prepared_at": "2026-01-01T00:00:00+00:00", "summary": {"images": 3},
+                            "images": rows}}
+    published = {}
+
+    def get(where, name):
+        if name not in where:
+            raise NotPrepared(name)
+        return where[name]
+
+    def picture(dataset, path, mask_path, view, size):
+        return render(io.BytesIO(photo((80, 60))), mask_path and io.BytesIO(photo((80, 60))), view, size)
+
+    return SimpleNamespace(published=published, results=lambda: get(published, "results"), picture=picture,
+                           index=lambda dataset: get(indexes, dataset),
+                           test_image=lambda dataset, path: (photo(), photo()))
+
+
+def storage(request: httpx.Request, saved={}) -> httpx.Response:
+    """A stand-in for Supabase storage."""
+    if request.headers["apikey"] != "secret":
+        return httpx.Response(401)
+    if request.method == "POST":
+        saved[request.url.path] = request.content
+    found = saved.get(request.url.path)
+    return httpx.Response(200, content=found) if found else httpx.Response(400, json={"error": "not_found"})
 
 
 @pytest.fixture(scope="module")
-def client(volume):
+def client(research):
     keys = SimpleNamespace(get_signing_key_from_jwt=lambda t: SimpleNamespace(key=KEY.public_key()))
     db = Database(os.environ["POSTGREST_URL"], "test-key")
     return TestClient(create_app(
-        db, TokenVerifier(URL, keys), DatasetStore(volume), dataset_files=FileStore(volume),
-        model_files=FileStore(volume), files=FileStore(volume), inspector=stand_in_model))
+        db, TokenVerifier(URL, keys), research, FileStore(URL, "secret", httpx.MockTransport(storage)),
+        stand_in_model))
 
 
-def stand_in_model(content, weights_path):
-    """Tests the API around the model. The real model is tested in test_vision.py and in Modal."""
+def stand_in_model(content, weights_path, picture=None):
+    """Tests the API around the model. The real model is tested in test_vision.py and test_hosting.py."""
     if weights_path == "broken.npz":
         raise RuntimeError("no server")
     Image.open(io.BytesIO(content)).verify()
@@ -248,8 +266,8 @@ def result(category, weights, method="PatchCore"):
             "model": {"weights_path": weights, "threshold": 2.0} if weights else None}
 
 
-def publish(volume, *items):
-    (volume / "results.json").write_text(json.dumps({"run": "r1", "commit_sha": "abc", "items": items}))
+def publish(research, *items):
+    research.published["results"] = {"run": "r1", "commit_sha": "abc", "items": items}
 
 
 def send_photo(call, status=201, content=None, **data):
@@ -257,13 +275,13 @@ def send_photo(call, status=201, content=None, **data):
                 files={"file": ("p.png", photo() if content is None else content, "image/png")})
 
 
-def test_inspection_life(client, call, volume):
+def test_inspection_life(client, call, research):
     assert send_photo(call, 503)["code"] == "no_model"
     assert call("admin", "POST", "/experiments/import", 503)["code"] == "no_results"
-    publish(volume, result("bottle", "old.npz"), result("bottle", None, "PaDiM"))
+    publish(research, result("bottle", "old.npz"), result("bottle", None, "PaDiM"))
     call("engineer", "POST", "/experiments/import", 403)
     assert call("admin", "POST", "/experiments/import") == {"run": "r1", "results": 2}
-    publish(volume, result("bottle", "new.npz"), result("bottle", None, "PaDiM"))
+    publish(research, result("bottle", "new.npz"), result("bottle", None, "PaDiM"))
     for _ in range(2):  # loading again must not add duplicates
         call("admin", "POST", "/experiments/import")
     assert len([e for e in call("operator", "GET", "/experiments")["items"] if e["commit_sha"] == "abc"]) == 2
@@ -306,12 +324,12 @@ def test_sideways_phone_photos_are_turned():
     assert checked_photo(plain)[0] == plain  # an upright photo reaches the model unchanged
 
 
-def test_a_failed_model_saves_nothing(call, volume):
+def test_a_failed_model_saves_nothing(call, research):
     before = len(call("operator", "GET", "/inspections")["items"])
-    publish(volume, result("bottle", "broken.npz"))
+    publish(research, result("bottle", "broken.npz"))
     call("admin", "POST", "/experiments/import")
     assert send_photo(call, 503)["code"] == "model_unavailable"
-    publish(volume, result("bottle", "new.npz"))
+    publish(research, result("bottle", "new.npz"))
     call("admin", "POST", "/experiments/import")
     assert len(call("operator", "GET", "/inspections")["items"]) == before
 

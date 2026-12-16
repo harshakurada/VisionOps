@@ -24,7 +24,7 @@ VIEWS = sorted(p.stem for p in (FRONTEND / "views").glob("*.py"))
 
 @pytest.fixture(autouse=True)
 def no_backend(monkeypatch):
-    for name in ("VISIONOPS_API_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"):
+    for name in ("VISIONOPS_API_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 

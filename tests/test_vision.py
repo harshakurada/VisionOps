@@ -1,9 +1,11 @@
 """Checks metrics, heatmaps and both detectors on generated data. Real results come from fit.py."""
+import hashlib
 import io
 import json
 import sys
 from base64 import b64encode
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -108,24 +110,37 @@ def test_report_needs_every_category_from_the_same_code(tmp_path):
     Image.new("RGB", (300, 200)).save(photo, "JPEG")
     scores = {name: 0.5 for name, _ in report.COLUMNS} | dict.fromkeys(
         ("true_positives", "false_negatives", "false_positives", "true_negatives"), 1)
+    (out / "files").mkdir()
     for dataset, facts in fit.DATASETS.items():
+        image = {"split": "test", "official_split": "test", "label": "anomaly", "defect_type": "d", "width": 9,
+                 "height": 9, "mask_share": 0.1, "bytes": 1, "problems": []}
+        (out / "files" / f"index-{dataset}.json").write_text(json.dumps({"images": [
+            {**image, "category": c, "sha256": c} for c in facts["categories"]]}))
         for category in facts["categories"]:
+            weights = out / "models" / dataset / category / "m.npz"
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(category.encode())
             same = {"dataset": dataset, "category": category, "metrics": scores}
             (out / "runs" / f"{dataset}-{category}.json").write_text(json.dumps({
                 **same, "key": fit.run_key(), "seconds": 1, "samples": [b64encode(photo.getvalue()).decode()] * 3,
-                "results": [{**same, "method": "PatchCore", "sample": {"flagged": True}},
-                            {**same, "method": "PaDiM"}]}))
-    fit.report(out, docs)
-    assert len(json.loads((out / "results.json").read_text())["items"]) == 2 * 27
-    assert {p.name for p in docs.iterdir()} == {"model-report.md", "heatmaps-mvtec_ad.jpg", "heatmaps-visa.jpg"}
+                "results": [{**same, "method": "PatchCore", "sample": {"flagged": True},
+                             "model": {"weights_path": f"{dataset}/{category}/m.npz"}},
+                            {**same, "method": "PaDiM", "model": None}]}))
+    made = out, docs, tmp_path / "release.json", "https://files.test/"
+    fit.report(*made)
+    listed = json.loads(made[2].read_text())
+    assert len(json.loads((out / "files/results.json").read_text())["items"]) == 2 * 27
+    assert len(listed["files"]) == 27 + 2 + 1
+    assert listed["files"]["visa-candle-m.npz"] == hashlib.sha256(b"candle").hexdigest()
+    assert {p.name for p in docs.iterdir()} == {"model-report.md", "dataset-report.md", "heatmaps-mvtec_ad.jpg", "heatmaps-visa.jpg"}
 
     last = out / "runs" / "visa-candle.json"
     last.write_text(json.dumps({**json.loads(last.read_text()), "key": "older"}))
     with pytest.raises(ValueError, match="different versions"):
-        fit.report(out, docs)
+        fit.report(*made)
     last.unlink()
     with pytest.raises(FileNotFoundError):
-        fit.report(out, docs)
+        fit.report(*made)
 
 
 # The detectors --------------------------------------------------------------
@@ -207,7 +222,7 @@ def test_whole_run_and_live_service(small_networks, tmp_path):
     assert patchcore["metrics"]["image_auroc"] == 1 and patchcore["metrics"]["pixel_auroc"] > 0.9
     assert padim["model"] is None and len(found["samples"]) == 3
 
-    inspector = Inspector(tmp_path / "models")
+    inspector = Inspector((tmp_path / "models").joinpath)
     weights = patchcore["model"]["weights_path"]
     bad = inspector.inspect((tmp_path / "bottle/test/dot/0.png").read_bytes(), weights)
     json.dumps({k: v for k, v in bad.items() if k != "heatmap"})
@@ -216,8 +231,15 @@ def test_whole_run_and_live_service(small_networks, tmp_path):
     assert region["x"] < 50 / 80 < region["x"] + region["width"]
     assert region["y"] < 20 / 80 < region["y"] + region["height"]
     assert Image.open(io.BytesIO(bad["heatmap"])).size == (80, 80)
-    with pytest.raises(FileNotFoundError):
-        inspector.inspect(b"", "../../secret.npz")
+
+    # The website checks test images from their packed copies. The verdict must not change at all
+    from visionops_data.pack import pack
+
+    pack(tmp_path / "pack.zip", tmp_path, rows)
+    with ZipFile(tmp_path / "pack.zip") as packed:
+        small, preview = (packed.read(f"{kind}/bottle/test/dot/0.png") for kind in ("input", "preview"))
+    same = inspector.inspect(small, weights, preview)
+    assert same["details"] == bad["details"] and same["score"] == bad["score"]
 
     rows[0]["label"] = "anomaly"
     with pytest.raises(ValueError, match="normal images only"):

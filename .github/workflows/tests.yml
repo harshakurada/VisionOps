@@ -1,4 +1,5 @@
-name: Test and deploy
+# Streamlit Community Cloud deploys main by itself, so nothing is deployed from here.
+name: Tests
 
 on:
   push:
@@ -20,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: frontend/requirements.txt }
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "*/requirements.txt" }
       - run: pip install -q -r frontend/requirements.txt pytest==9.1.1
       - run: set -o pipefail; pytest -q tests/test_frontend.py 2>&1 | tee out.txt
         shell: bash
@@ -28,6 +29,9 @@ jobs:
         run: python -c "$SHOW_FAILURE"
 
   backend:
+    strategy:
+      fail-fast: false
+      matrix: { python: ["3.12", "3.13", "3.14"] }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -42,8 +46,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
-      - run: pip install -q -r backend/requirements.txt pytest==9.1.1 numpy==2.5.2
+        with: { python-version: "${{ matrix.python }}" }
+      # Streamlit Community Cloud installs with uv too, and its Python version is chosen in its settings
+      - run: pip install -q uv && uv pip install -q --system -r frontend/requirements.txt pytest==9.1.1
       - name: Set up the database
         shell: bash
         run: |
@@ -62,6 +67,12 @@ jobs:
           set -o pipefail
           pytest -q tests/test_backend.py tests/test_datasets.py 2>&1 | tee out.txt
           echo "::notice::Backend tests: $(tail -1 out.txt)"
+      - name: Test the whole website with the real models
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q -rs -s tests/test_hosting.py 2>&1 | tee out.txt
+          echo "::notice::Whole website: $(grep -E '^(Memory|Timing)' out.txt | tr '\n' ' ') $(tail -1 out.txt)"
       - if: failure()
         run: python -c "$SHOW_FAILURE"
 
@@ -72,49 +83,12 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: >-
-          pip install -q torch==2.14.1+cpu torchvision==0.29.1+cpu numpy==2.5.2 pillow==12.3.0 scipy==1.18.1
-          scikit-learn==1.10.0 pytest==9.1.1 --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -q -r backend/requirements.txt pytest==9.1.1
       - name: Test
         shell: bash
         run: |
           set -o pipefail
           pytest -q -rs tests/test_vision.py 2>&1 | tee out.txt
           echo "::notice::Vision tests: $(tail -1 out.txt)"
-      - if: failure()
-        run: python -c "$SHOW_FAILURE"
-
-  deploy:
-    needs: [frontend, backend, vision]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    concurrency: deploy
-    env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-      COLUMNS: 200
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with: { python-version: "3.12" }
-      - name: Check the Modal codes
-        run: |
-          case "$MODAL_TOKEN_ID" in ak-*) ;; *) echo "MODAL_TOKEN_ID is missing or does not start with ak-" | tee -a out.txt;; esac
-          case "$MODAL_TOKEN_SECRET" in as-*) ;; *) echo "MODAL_TOKEN_SECRET is missing or does not start with as-" | tee -a out.txt;; esac
-          test ! -f out.txt
-      - run: pip install -q modal==1.7.0
-      - name: Deploy to Modal
-        shell: bash
-        working-directory: backend
-        run: set -o pipefail; modal deploy modal_app.py 2>&1 | tee ../out.txt
-      - name: Check the live API
-        shell: bash
-        run: |
-          url=$(grep -oE 'https://[a-z0-9.-]+\.modal\.run' out.txt | head -1)
-          reply=$(curl -s --retry 5 --retry-all-errors --max-time 90 "$url/api/v1/health")
-          echo "::notice::API URL: $url/api/v1 replied: $reply"
-          echo "$url replied: $reply" >> out.txt
-          echo "$reply" | grep -q '"status":"ok"'
       - if: failure()
         run: python -c "$SHOW_FAILURE"

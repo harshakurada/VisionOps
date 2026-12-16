@@ -1,5 +1,7 @@
 """Checks the dataset pipeline on tiny generated pictures. No real dataset image is used here."""
+import hashlib
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -10,7 +12,8 @@ from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 from visionops_data import catalog, images, index, preprocess, report  # noqa: E402
-from visionops_data.store import DatasetStore, NotPrepared  # noqa: E402
+from visionops_data.pack import pack  # noqa: E402
+from visionops_data.store import NotPrepared, Release, ResearchFiles  # noqa: E402
 
 
 def save(path: Path, shade: int, size=(64, 48), defect=0, mode="RGB") -> None:
@@ -146,17 +149,47 @@ def test_overlay_marks_only_the_defect(mvtec):
     assert abs(marked[40, 50] - plain[40, 50]).max() < 6
 
 
-def test_store_stays_inside_its_folder(mvtec):
-    (mvtec / "secret.txt").write_text("x")
-    root = mvtec / "volume"
-    root.mkdir()
-    calls = []
-    store = DatasetStore(root, refresh=lambda: calls.append(1))
+def publish(folder, manifest, **extra):
+    """Write a manifest for the files in a folder."""
+    files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()} | extra
+    manifest.write_text(json.dumps({"url": "https://files.test/", "files": files}))
+
+
+def test_published_files(mvtec, tmp_path, monkeypatch):
+    rows = index.build("mvtec_ad", mvtec, workers=1)
+    shelf, calls = tmp_path / "shelf", []
+    pack(shelf / "mvtec_ad-bottle.zip", mvtec, rows)
+    (shelf / "results.json").write_text('{"items": []}')
+    publish(shelf, tmp_path / "release.json", **{"broken.npz": "0"})
+
+    def download(url, target, sha256):
+        calls.append(url)
+        content = (shelf / url.removeprefix("https://files.test/")).read_bytes() if "broken" not in url else b"cut"
+        target.write_bytes(content)
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise ValueError("not the expected file")
+
+    monkeypatch.setattr("visionops_data.store.download", download)
+    release = Release(tmp_path / "release.json", tmp_path / "cache")
+    files = ResearchFiles(release)
+    bad = next(r for r in rows if r["label"] == "anomaly")
+    for view in images.VIEWS:
+        assert files.picture("mvtec_ad", bad["path"], bad["mask_path"], view, 64)[:2] == b"\xff\xd8"
+    assert files.results() == {"items": []} and len(calls) == 2  # each file is fetched once
+
+    # The packed model input gives exactly the same numbers as the original file
+    small, _ = files.test_image("mvtec_ad", bad["path"])
+    assert (preprocess.image_array(io.BytesIO(small)) == preprocess.image_array(mvtec / bad["path"])).all()
+    fitted = next(r for r in rows if r["split"] == "train")
     with pytest.raises(NotPrepared):
-        store.picture("..", "secret.txt", None, "original", 64)
+        files.test_image("mvtec_ad", fitted["path"])
+
+    for name in ("../release.json", "unknown.zip", "broken.npz"):
+        with pytest.raises(NotPrepared):
+            release.path(name)
+    assert not (tmp_path / "cache/broken.npz").exists()  # a damaged download is never used
     with pytest.raises(NotPrepared):
-        store.index("mvtec_ad")
-    assert calls == [1]
+        Release(tmp_path / "missing.json", tmp_path / "cache").path("results.json")
 
 
 def test_copy_is_used_only_when_the_publisher_refuses(tmp_path, monkeypatch):

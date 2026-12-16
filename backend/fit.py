@@ -8,13 +8,15 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import time
 from base64 import b64decode, b64encode
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from visionops_data import report as dataset_report
 from visionops_data.catalog import DATASETS
 from visionops_vision.report import COLUMNS, averages, write
 
@@ -40,6 +42,7 @@ def share_of(categories: list[str], share: str) -> list[str]:
 def run(dataset: str, share: str, out: Path, work: Path) -> None:
     from visionops_data.fetch import unpack
     from visionops_data.index import build, check_totals
+    from visionops_data.pack import pack
     from visionops_vision.evaluate import run_category
 
     root, key = unpack(dataset, work), run_key()
@@ -47,8 +50,14 @@ def run(dataset: str, share: str, out: Path, work: Path) -> None:
     rows = build(dataset, root, root / "split.csv", os.cpu_count())
     check_totals(dataset, rows)
     (out / "runs").mkdir(parents=True, exist_ok=True)
+    (out / "files").mkdir(exist_ok=True)
+    if share.startswith("1/"):  # one copy is enough
+        (out / "files" / f"index-{dataset}.json").write_text(json.dumps({
+            "id": dataset, "prepared_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "summary": dataset_report.summary(rows), "images": rows}), encoding="utf-8")
     for category in share_of(DATASETS[dataset]["categories"], share):
         started = time.time()
+        pack(out / "files" / f"{dataset}-{category}.zip", root, [r for r in rows if r["category"] == category])
         found = run_category(dataset, category, rows, root, out / "models", key)
         found.update(dataset=dataset, category=category, key=key, seconds=round(time.time() - started),
                      samples=[b64encode(s).decode() for s in found["samples"]])
@@ -82,12 +91,25 @@ def contact_sheet(found: list[dict]) -> Image.Image:
     return sheet
 
 
-def report(out: Path, docs: Path) -> None:
+def report(out: Path, docs: Path, manifest: Path, url: str) -> None:
+    """Writes the reports, and gathers the files to publish with a list of their fingerprints."""
     found, key, commit = collect(out), run_key(), os.environ.get("GITHUB_SHA", "local")
     results = [{**r, "commit_sha": commit} for f in found for r in f["results"]]
+    files = out / "files"
     # The file an admin loads into the database from the app
-    (out / "results.json").write_text(json.dumps({"run": key, "commit_sha": commit, "items": results}),
-                                      encoding="utf-8")
+    (files / "results.json").write_text(json.dumps({"run": key, "commit_sha": commit, "items": results}),
+                                        encoding="utf-8")
+    for r in results:
+        if r["model"]:  # a release has no folders, so the path becomes one name
+            shutil.copyfile(out / "models" / r["model"]["weights_path"],
+                            files / r["model"]["weights_path"].replace("/", "-"))
+    manifest.write_text(json.dumps({"url": url, "files": {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files.iterdir())}}, indent=1) + "\n",
+        encoding="utf-8", newline="\n")
+
+    indexes = {name: json.loads((files / f"index-{name}.json").read_text(encoding="utf-8"))["images"]
+               for name in DATASETS}
+    (docs / "dataset-report.md").write_text(dataset_report.write(indexes, date.today().isoformat()), encoding="utf-8")
     (docs / "model-report.md").write_text(write(results, key, commit, date.today().isoformat()), encoding="utf-8")
     for dataset in DATASETS:
         contact_sheet([f for f in found if f["dataset"] == dataset]).save(docs / f"heatmaps-{dataset}.jpg", quality=82)
@@ -104,8 +126,9 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=Path("out"))
     parser.add_argument("--work", type=Path, default=Path("work"))
     parser.add_argument("--docs", type=Path, default=HERE.parent / "docs")
+    parser.add_argument("--url", default="", help="where the files will be published")
     options = parser.parse_args()
     if options.step == "run":
         run(options.dataset, options.share, options.out, options.work)
     else:
-        report(options.out, options.docs)
+        report(options.out, options.docs, HERE / "release.json", options.url)

@@ -1,6 +1,5 @@
-"""Builds the API: settings, error handling and routes."""
+"""Builds the API: shared services, error handling and routes."""
 import logging
-import os
 import uuid
 
 from fastapi import FastAPI, Request
@@ -8,19 +7,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from .auth import TokenVerifier
 from .dataset_routes import router as dataset_router
-from .db import Database
 from .errors import Problem
 from .inspection_routes import router as inspection_router
 from .routes import router
 
 log = logging.getLogger("visionops")
-
-
-def setting(name: str) -> str:
-    """Read a setting, ignoring spaces or line breaks picked up while pasting."""
-    return os.environ[name].strip()
 
 
 def _reply(request: Request, status: int, code: str, message: str) -> JSONResponse:
@@ -29,16 +21,12 @@ def _reply(request: Request, status: int, code: str, message: str) -> JSONRespon
     return JSONResponse({"error": error}, status_code=status, headers={"X-Request-ID": request_id or ""})
 
 
-def create_app(db=None, verifier=None, datasets=None, dataset_files=None, model_files=None, files=None,
-               inspector=None) -> FastAPI:
+def create_app(db, verifier, research=None, files=None, inspector=None) -> FastAPI:
     app = FastAPI(title="VisionOps AI", docs_url="/api/v1/docs", redoc_url=None,
                   openapi_url="/api/v1/openapi.json")
-    app.state.db = db or Database(setting("SUPABASE_URL").rstrip("/") + "/rest/v1", setting("SUPABASE_SECRET_KEY"))
-    app.state.verifier = verifier or TokenVerifier(setting("SUPABASE_URL"))
-
-    app.state.datasets, app.state.dataset_files = datasets, dataset_files
-    app.state.model_files, app.state.files = model_files, files
-    app.state.inspector = inspector  # (photo, weights path) -> result
+    app.state.db, app.state.verifier = db, verifier
+    app.state.research, app.state.files = research, files
+    app.state.inspector = inspector  # (photo, weights path, picture for the heatmap) -> result
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):

@@ -9,6 +9,10 @@ alter table public.inspections add column details jsonb not null default '{}';
 alter table public.experiments add constraint one_result_per_setup unique (dataset, category, method, seed);
 alter table public.model_versions add constraint one_row_per_weights_file unique (weights_path);
 
+-- Private bucket for inspected photos and heatmaps. Only the backend's secret key can open it
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('inspections', 'inspections', false, 5242880, '{image/jpeg}') on conflict (id) do nothing;
+
 -- Stores measured results and makes their fitted models the active ones. Loading again updates them.
 create function public.load_results(p_actor uuid, p_results jsonb, p_run text, p_request_id text) returns integer
 language plpgsql set search_path = '' as $$
