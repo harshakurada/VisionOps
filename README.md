@@ -49,7 +49,7 @@ backend/modal_app.py          runs the API on Modal
 backend/visionops_api/        login checks, routes, database access
 backend/data_app.py           prepares the datasets on Modal
 backend/visionops_data/       dataset index, checks, preprocessing, report
-backend/train_app.py          fits and evaluates the models on Modal
+backend/fit.py                fits and evaluates the models on GitHub's machines
 backend/visionops_vision/     detectors, metrics, heatmaps, live inspection
 database/migrations/          database setup scripts, run in number order
 tests/                        automated tests

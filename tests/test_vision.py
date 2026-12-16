@@ -1,7 +1,8 @@
-"""Checks metrics, heatmaps and both detectors on generated data. Real results come from train_app.py."""
+"""Checks metrics, heatmaps and both detectors on generated data. Real results come from fit.py."""
 import io
 import json
 import sys
+from base64 import b64encode
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from PIL import Image  # noqa: E402
 from scipy.ndimage import label  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
+import fit  # noqa: E402
 from visionops_vision import explain, metrics, report  # noqa: E402
 
 
@@ -89,6 +91,41 @@ def test_report():
         "true_positives": 3, "false_negatives": 1, "false_positives": 2, "true_negatives": 4}}
     text = report.write([row], "key", "abcdef123", "2026-01-01")
     assert "| candle | 98.7 | 50.0 |" in text and "3 flagged, 1 missed" in text and "| 120 |" in text
+
+
+def test_shares_cover_every_category_once():
+    for facts in fit.DATASETS.values():
+        for parts in (1, 3, 4):
+            shares = [c for part in range(1, parts + 1) for c in fit.share_of(facts["categories"], f"{part}/{parts}")]
+            assert sorted(shares) == sorted(facts["categories"])
+
+
+def test_report_needs_every_category_from_the_same_code(tmp_path):
+    out, docs = tmp_path / "out", tmp_path / "docs"
+    (out / "runs").mkdir(parents=True)
+    docs.mkdir()
+    photo = io.BytesIO()
+    Image.new("RGB", (300, 200)).save(photo, "JPEG")
+    scores = {name: 0.5 for name, _ in report.COLUMNS} | dict.fromkeys(
+        ("true_positives", "false_negatives", "false_positives", "true_negatives"), 1)
+    for dataset, facts in fit.DATASETS.items():
+        for category in facts["categories"]:
+            same = {"dataset": dataset, "category": category, "metrics": scores}
+            (out / "runs" / f"{dataset}-{category}.json").write_text(json.dumps({
+                **same, "key": fit.run_key(), "seconds": 1, "samples": [b64encode(photo.getvalue()).decode()] * 3,
+                "results": [{**same, "method": "PatchCore", "sample": {"flagged": True}},
+                            {**same, "method": "PaDiM"}]}))
+    fit.report(out, docs)
+    assert len(json.loads((out / "results.json").read_text())["items"]) == 2 * 27
+    assert {p.name for p in docs.iterdir()} == {"model-report.md", "heatmaps-mvtec_ad.jpg", "heatmaps-visa.jpg"}
+
+    last = out / "runs" / "visa-candle.json"
+    last.write_text(json.dumps({**json.loads(last.read_text()), "key": "older"}))
+    with pytest.raises(ValueError, match="different versions"):
+        fit.report(out, docs)
+    last.unlink()
+    with pytest.raises(FileNotFoundError):
+        fit.report(out, docs)
 
 
 # The detectors --------------------------------------------------------------

@@ -96,7 +96,7 @@ During fitting, each saved model is loaded again by the same service code and mu
 
 ## Run it again
 
-The **Fit models** workflow on GitHub runs when the vision code changes, or by hand from the Actions tab. Categories already measured with the same code are reused. Afterwards an admin opens **Analytics and Research** and clicks **Load latest results**.
+The **Fit models** workflow runs on GitHub's own machines, which are free for public repositories. It splits the categories over 7 machines and keeps the fitted models as run artifacts for 90 days. Once those are on the backend's host, an admin opens **Analytics and Research** and clicks **Load latest results**.
 
 ## Sources
 

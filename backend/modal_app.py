@@ -10,7 +10,7 @@ api_image = (
 )
 app = modal.App("visionops")
 datasets = modal.Volume.from_name("visionops-datasets", create_if_missing=True)  # filled by data_app.py
-models = modal.Volume.from_name("visionops-models", create_if_missing=True)  # filled by train_app.py
+models = modal.Volume.from_name("visionops-models", create_if_missing=True)  # filled from the Fit models workflow
 files = modal.Volume.from_name("visionops-files", create_if_missing=True)  # inspected photos and heatmaps
 
 

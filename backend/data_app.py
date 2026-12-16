@@ -15,32 +15,17 @@ image = (
 app = modal.App("visionops-data", image=image)
 
 
-def download(url: str, target, sha256: str) -> None:
-    import hashlib
-
-    import httpx
-
-    digest = hashlib.sha256()
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as response, open(target, "wb") as file:
-        response.raise_for_status()
-        for chunk in response.iter_bytes(1 << 20):
-            digest.update(chunk)
-            file.write(chunk)
-    if digest.hexdigest() != sha256:
-        raise ValueError(f"{url} is not the expected file. Its fingerprint is {digest.hexdigest()}")
-
-
 @app.function(volumes={"/data": volume}, cpu=8, memory=8192, timeout=3 * 3600, retries=1)
 def prepare(dataset: str) -> dict:
     """Download once, then index. Returns the records, report numbers and sample pictures."""
     import json
     import shutil
-    import subprocess
     from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime, timezone
     from pathlib import Path
 
     from visionops_data.catalog import DATASETS
+    from visionops_data.fetch import unpack
     from visionops_data.images import render
     from visionops_data.index import build, check_totals
     from visionops_data.report import summary
@@ -48,23 +33,7 @@ def prepare(dataset: str) -> dict:
     facts, home, done = DATASETS[dataset], Path("/data") / dataset, Path(f"/data/{dataset}.complete")
     root = home
     if not done.exists():
-        archive, root = Path("/tmp/archive.tar"), Path("/tmp") / dataset
-        root.mkdir(exist_ok=True)
-        print(f"Downloading {facts['name']}")
-        download(facts["archive_url"], archive, facts["archive_sha256"])
-        print("Fingerprint matches. Unpacking")
-        subprocess.run(["tar", "xf", str(archive), "-C", str(root), "--no-same-owner"], check=True,
-                       env={"XZ_OPT": "-T0", "PATH": "/usr/bin:/bin"})
-        archive.unlink()
-        if "split_url" in facts:
-            download(facts["split_url"], root / "split.csv", facts["split_sha256"])
-        # Some archives wrap everything in one folder
-        first = facts["categories"][0]
-        if not (root / first).is_dir():
-            inner = next(p.parent for p in root.glob(f"*/{first}") if p.is_dir())
-            if (root / "split.csv").exists():
-                shutil.move(root / "split.csv", inner / "split.csv")
-            root = inner
+        root = unpack(dataset, Path("/tmp"))
 
     print("Reading every image and mask")
     rows = build(dataset, root, root / "split.csv")

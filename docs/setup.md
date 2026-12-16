@@ -47,7 +47,7 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 ## 6. Load the anomaly models
 
 1. In Supabase, run [003_vision.sql](../database/migrations/003_vision.sql) the same way as the earlier scripts.
-2. The **Fit models** workflow on GitHub must have finished once. It runs by itself when the vision code changes.
+2. The **Fit models** workflow on GitHub must have finished once. Its fitted models and `results.json` must then be copied to the host that runs the backend. This step is not automated yet.
 3. In the app, open **Analytics and Research** and click **Load latest results**. This needs the admin account.
 4. Open **Visual Inspection**, choose **Use a dataset test image**, and click **Run inspection**.
 

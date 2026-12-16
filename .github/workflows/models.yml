@@ -1,35 +1,80 @@
-# Fits and evaluates the anomaly models inside Modal, then saves the report to docs/.
-# Categories already measured with the same code are reused, so a repeated run costs almost nothing.
+# Fits and evaluates the anomaly models on GitHub's own machines, then saves the report to docs/.
+# Standard machines are free for public repositories. Nothing here uses Modal.
 name: Fit models
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, module-3-vision]
-    paths: [backend/train_app.py, backend/visionops_vision/*.py, .github/workflows/models.yml]
+    branches: [module-3-vision]
+    paths: [backend/fit.py, backend/visionops_vision/*.py, .github/workflows/models.yml]
 
 permissions:
-  contents: write  # only to save the generated report
+  contents: read
 
 concurrency: models
 
 jobs:
   fit:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-      COLUMNS: 200
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false  # a failed share can be run again without repeating the others
+      matrix:
+        include:
+          - { dataset: mvtec_ad, part: 1, parts: 3 }
+          - { dataset: mvtec_ad, part: 2, parts: 3 }
+          - { dataset: mvtec_ad, part: 3, parts: 3 }
+          - { dataset: visa, part: 1, parts: 4 }
+          - { dataset: visa, part: 2, parts: 4 }
+          - { dataset: visa, part: 3, parts: 4 }
+          - { dataset: visa, part: 4, parts: 4 }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: pip install -q modal==1.7.0 numpy==2.5.2 pillow==12.3.0
-      - name: Fit and evaluate inside Modal
+      # The same versions as visionops_vision/cloud.py, so live inspection matches the evaluation
+      - run: >-
+          pip install -q torch==2.14.1+cpu torchvision==0.29.1+cpu numpy==2.5.2 pillow==12.3.0 scipy==1.18.1
+          scikit-learn==1.10.0 httpx==0.28.1 --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Fit and evaluate
         shell: bash
         working-directory: backend
-        run: set -o pipefail; modal run train_app.py 2>&1 | tee ../out.txt
+        run: |
+          set -o pipefail
+          df -h / ; free -g
+          python fit.py run --dataset ${{ matrix.dataset }} --share ${{ matrix.part }}/${{ matrix.parts }} \
+            --out ../out --work "$RUNNER_TEMP/work" 2>&1 | tee ../out.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fitted-${{ matrix.dataset }}-${{ matrix.part }}
+          path: out
+          retention-days: 90
+          overwrite: true
+      - if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          text = re.sub(r"\x1b\[[0-9;]*m", "", pathlib.Path("out.txt").read_text(errors="replace"))[-3500:]
+          print("::error::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          PY
+
+  report:
+    needs: fit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # only to save the generated report
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q pillow==12.3.0 numpy==2.5.2
+      - uses: actions/download-artifact@v8
+        with: { pattern: fitted-*, path: out, merge-multiple: true }
+      - run: python fit.py report --out ../out --docs ../docs
+        working-directory: backend
+      - uses: actions/upload-artifact@v7
+        with: { name: results, path: out/results.json, retention-days: 90, overwrite: true }
       - name: Save the report
         run: |
           git config user.name "github-actions[bot]"
@@ -38,10 +83,3 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -qm "Update the model evaluation report"
           git pull -q --rebase && git push -q
-      - if: failure()
-        run: |
-          python - <<'PY'
-          import pathlib, re
-          text = re.sub(r"\x1b\[[0-9;]*m", "", pathlib.Path("out.txt").read_text(errors="replace"))[-3500:]
-          print("::error::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
-          PY
