@@ -178,6 +178,21 @@ def _quality(model: dict) -> str:
             f"and {metrics['image_precision']:.0%} of the images it flagged were really defective.")
 
 
+def model_note(model: dict) -> None:
+    if model:
+        st.caption(f"{model['method']} fitted on normal {label(model['category']).lower()} images. "
+                   f"{_quality(model)} It finds what looks unusual, not what caused it. A person should "
+                   "confirm the result.")
+
+
+def regions_table(details: dict, key: str) -> None:
+    if details.get("regions"):
+        table([{"region": i, "score": r["score"], "area": f"{r['area']:.2%}",
+                "place": f"{r['x'] + r['width'] / 2:.0%} from the left, {r['y'] + r['height'] / 2:.0%} from the top"}
+               for i, r in enumerate(details["regions"], 1)],
+              {"region": "Region", "score": "Score", "area": "Share of image", "place": "Centre"}, f"regions_{key}")
+
+
 def inspection_result(result: dict, original: bytes | None = None, truth_picture: bytes | None = None) -> None:
     """Show a result returned by the backend. Never called with sample data."""
     with st.container(border=True):
@@ -218,16 +233,11 @@ def inspection_result(result: dict, original: bytes | None = None, truth_picture
                           help=f"Share of {details['normal_images']} held-out normal images that scored lower.")
             if model.get("category"):
                 st.metric("Category", label(model["category"]), width="content")
-        if details.get("regions"):
-            table([{"region": i, "score": r["score"], "area": f"{r['area']:.2%}",
-                    "place": f"{r['x'] + r['width'] / 2:.0%} from the left, {r['y'] + r['height'] / 2:.0%} from the top"}
-                   for i, r in enumerate(details["regions"], 1)],
-                  {"region": "Region", "score": "Score", "area": "Share of image", "place": "Centre"},
-                  f"regions_{result.get('id', 'result')}")
-        if model:
-            st.caption(f"{model['method']} fitted on normal {label(model['category']).lower()} images. "
-                       f"{_quality(model)} It finds what looks unusual, not what caused it. A person should "
-                       "confirm the result.")
+            if result.get("latency_ms") is not None:
+                st.metric("Model time", f"{result['latency_ms']} ms", width="content",
+                          help="Time the model needed for this image. Sending it and drawing the map come on top.")
+        regions_table(details, result.get("id", "result"))
+        model_note(model)
 
 
 def run_inspection(send, ready: bool, key: str, signature: str) -> dict | None:

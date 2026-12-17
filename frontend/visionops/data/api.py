@@ -71,6 +71,18 @@ class ApiProvider:
     def inspection_picture(self, inspection_id, view="original") -> bytes:
         return self._request("GET", f"inspections/{inspection_id}/file", params={"view": view}).content
 
+    def frames(self, inspection_id):
+        return self._items(f"inspections/{inspection_id}/frames")
+
+    def frame_picture(self, inspection_id, timestamp_ms) -> bytes:
+        return self._request("GET", f"inspections/{inspection_id}/frames/{timestamp_ms}/file").content
+
+    def videos(self):
+        return self._items("videos")
+
+    def video_file(self, video_id) -> bytes:
+        return self._request("GET", f"videos/{video_id}/file").content
+
     def models(self):
         return self._items("models")
 
@@ -155,11 +167,15 @@ class ApiProvider:
     def inspect_dataset_image(self, image_id):
         return self._send("POST", f"dataset-images/{image_id}/inspect")
 
-    def inspect_video(self, name, content, mime, asset_id):
-        return self._send(
-            "POST", "inspections/video",
-            files={"file": (name, content, mime)}, data={"asset_id": asset_id},
-        )
+    def check_frame(self, content, asset_id):
+        """One live camera frame. The backend does not save it."""
+        return self._send("POST", "inspections/check", files={"file": ("frame.jpg", content, "image/jpeg")},
+                          data={"asset_id": asset_id})
+
+    def inspect_video(self, asset_id, settings, video_id=None, upload=None):
+        """Starts a check of a replay video, or of an uploaded (name, content, type)."""
+        data = {"asset_id": asset_id, **settings, **({"video_id": video_id} if video_id else {})}
+        return self._send("POST", "inspections/video", data=data, files={"file": upload} if upload else None)
 
     def upload_document(self, name, content, title, license_name):
         return self._send(

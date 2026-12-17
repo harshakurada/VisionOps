@@ -24,9 +24,9 @@ def _open(path: Path):
     if not kind:
         raise BadVideo("This file is not an MP4, MOV or WebM video.")
     container = av.open(str(path), format=kind)
-    if not container.streams.video:
+    if not container.streams.video or not container.streams.video[0].codec_context:
         container.close()
-        raise BadVideo("This file has no video in it.")
+        raise BadVideo("This file has no readable video in it.")
     return container
 
 

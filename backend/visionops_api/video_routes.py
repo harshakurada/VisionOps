@@ -119,7 +119,7 @@ def inspect_video(
 def frames(request: Request, inspection_id: RecordId, user: AnyUser):
     rows = db(request).select("inspection_frames", select=FRAME, inspection_id=f"eq.{inspection_id}",
                               order="timestamp_ms", limit=500)
-    return {"items": [{**row, "has_picture": bool(row.pop("heatmap_path"))} for row in rows]}
+    return {"items": [{"has_picture": bool(row.pop("heatmap_path")), **row} for row in rows]}
 
 
 @router.get("/inspections/{inspection_id}/frames/{timestamp_ms}/file")

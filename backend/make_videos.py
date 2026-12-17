@@ -41,9 +41,9 @@ def encode(target: Path, pictures: list[Image.Image]) -> None:
     repeat = HOLD_MS * FPS // 1000
     with av.open(str(target), "w", options={"movflags": "faststart"}) as container:
         stream = container.add_stream("libx264", rate=FPS, options={"crf": "18"})
-        stream.width, stream.height = size
-        stream.pix_fmt, stream.gop_size = "yuv420p", repeat  # a full picture at every change, so jumps are exact
-        stream.time_base = Fraction(1, FPS)
+        settings = stream.codec_context
+        settings.width, settings.height = size
+        settings.pix_fmt, settings.gop_size = "yuv420p", repeat  # a full picture at every change, so jumps are exact
         count = 0
         for picture in pictures:
             image = picture.convert("RGB").resize(size, Image.Resampling.BILINEAR)

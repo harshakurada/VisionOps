@@ -120,3 +120,35 @@ def score_history(rows: list[dict], threshold: float | None, key: str) -> None:
     fig.update_xaxes(showgrid=False, tickformat="%d %b", nticks=7)
     fig.update_yaxes(rangemode="tozero", nticks=6)
     _show(fig, key, 260, right=12 if threshold is None else 76)
+
+
+def video_timeline(frames: list[dict], threshold: float, key: str) -> None:
+    """The score of every checked frame. Shaded where a replay video shows a defective product."""
+    t = tokens()
+    seconds, scores = [f["timestamp_ms"] / 1000 for f in frames], [f["score"] for f in frames]
+    fig = go.Figure(go.Scatter(x=seconds, y=scores, mode="lines", line=dict(color=t["axis"], width=1.5),
+                               hoverinfo="skip", showlegend=False))
+    for flagged, name, color, symbol in [(False, "Looks normal", t["series"][0], "circle"),
+                                         (True, "Flagged", t["series"][1], "diamond")]:
+        mine = [(x, y) for x, y, f in zip(seconds, scores, frames) if f["is_anomaly"] == flagged]
+        fig.add_scatter(
+            x=[x for x, _ in mine], y=[y for _, y in mine], mode="markers", name=name, showlegend=True,
+            marker=dict(size=10, color=color, symbol=symbol, line=dict(color=t["surface"], width=2)),
+            hovertemplate="%{x:.1f} s<br>Score %{y:.2f}<extra></extra>",
+        )
+    gap = min((b - a for a, b in zip(seconds, seconds[1:])), default=1)
+    defective = [x for x, f in zip(seconds, frames) if (f["details"].get("truth") or {}).get("is_anomaly")]
+    for x in defective:
+        fig.add_vrect(x0=x - gap / 2, x1=x + gap / 2, fillcolor=t["neutral"], opacity=0.18, line_width=0,
+                      layer="below")
+    if defective:  # the shading has no legend entry of its own
+        fig.add_scatter(x=[None], y=[None], mode="markers", name="Really defective",
+                        marker=dict(size=12, symbol="square", color=t["neutral"], opacity=0.4))
+    fig.add_hline(y=threshold, line=dict(color=t["muted"], width=1.5, dash="6px,4px"))
+    fig.add_annotation(
+        text=f"Threshold<br>{threshold:.2f}", x=1.01, xref="paper", xanchor="left", y=threshold,
+        showarrow=False, align="left", font=dict(color=t["muted"]),
+    )
+    fig.update_xaxes(showgrid=False, ticksuffix=" s", nticks=8)
+    fig.update_yaxes(range=[0, 1.08], nticks=6)
+    _show(fig, key, 280, right=76)

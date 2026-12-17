@@ -6,6 +6,7 @@ import streamlit as st
 from visionops import charts
 from visionops.components import empty_state, inspection_result, load, page_header, section, status_badge, table
 from visionops.data import get_provider
+from visionops.video import replay_file, video_progress, video_result
 
 provider = get_provider()
 page_header("Anomaly Analysis", "Look into an inspection and how its machine has scored over time.")
@@ -32,7 +33,17 @@ table(shown, {"id": "Inspection", "created_at": "Time (UTC)", "asset_name": "Mac
 by_id = {r["id"]: r for r in shown}
 chosen = by_id[st.selectbox("Inspection to review", list(by_id), width=260)]
 
-if provider.live and chosen.get("heatmap_url"):
+if provider.live and chosen["source"] == "video":
+    section(chosen["id"])
+    full = load(lambda: provider.inspection(chosen["id"]), "inspection", "Loading the inspection")
+    if full["status"] == "processing":
+        video_progress(chosen["id"])
+    else:
+        replay = full["details"].get("replay")
+        video_result(full, load(lambda: replay_file(replay, provider), "replay", "Loading the video")
+                     if replay else None)
+    right = st.container()
+elif provider.live and chosen.get("heatmap_url"):
     section(chosen["id"])
     full = load(lambda: provider.inspection(chosen["id"]), "inspection", "Loading the inspection")
     original, heatmap = (load(lambda: provider.inspection_picture(chosen["id"], view), f"picture_{view}",
