@@ -4,6 +4,7 @@ import hashlib
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -104,7 +105,8 @@ def add_validation(rows: list[dict], share: float = VALIDATION_SHARE, seed: int 
 
 def build(dataset: str, root: Path, split_file: Path | None = None, workers: int = 8) -> list[dict]:
     rows = scan_mvtec(root) if dataset == "mvtec_ad" else scan_visa(root, split_file)
-    with ProcessPoolExecutor(workers) as pool:
+    # Copying this process (the default before Python 3.14) can freeze if it has background threads
+    with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
         rows = list(pool.map(partial(measure, root=root), rows, chunksize=16))
     add_validation(rows)
     return rows
