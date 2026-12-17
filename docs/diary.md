@@ -33,3 +33,10 @@
 - Moved fitting to GitHub's free machines. MVTec's server refused them, so MVTec AD comes from a public copy with the identical fingerprint.
 - Measured image AUROC: PatchCore 98.1 on MVTec AD and 91.3 on VisA, PaDiM 90.3 and 83.7. Weakest categories for PatchCore: macaroni2 (64.1) and capsules (73.1), both with tiny defects.
 - Moved the backend into the Streamlit app, with models in a GitHub release and photos in Supabase storage.
+
+## 2026-12-17: Module 4, video and webcam
+- Built recorded-video inspection, replay videos, automatic incidents and a live camera page.
+- Made 27 replay videos and measured them: see [video-report.md](video-report.md).
+- The tests caught two mistakes: damaged videos caused an unclear error, and an internal file name was sent to the browser.
+- Checked in Chrome with a simulated camera: start, pause, resume, stop, refused permission, server error and lost connection.
+- Not tested: a real camera, and speed on Streamlit's free server.

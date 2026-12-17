@@ -33,10 +33,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .status.problem { opacity: 1; color: var(--st-red-text-color, var(--st-red-color)); }
 """
 
-_camera = st.components.v2.component(
-    "visionops_camera", html=HTML, css=CSS, js=Path(__file__).with_name("camera.js").read_text(encoding="utf-8"))
+JS = Path(__file__).with_name("camera.js").read_text(encoding="utf-8")
 
 
 def camera(data: dict, key: str, on_frame) -> None:
     """Show the camera. `data`: ready, asset, every_ms, and the reply to the last frame (id, error)."""
-    _camera(data=data, key=key, on_frame_change=on_frame)
+    st.components.v2.component("visionops_camera", html=HTML, css=CSS, js=JS)(
+        data=data, key=key, on_frame_change=on_frame)

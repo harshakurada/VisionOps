@@ -74,3 +74,15 @@ Our Modal account gets $1 of free compute a month, not the $30 we planned with, 
 - Models and dataset previews come from a GitHub release and are checked against fingerprints kept in the code.
 - Inspected photos go to a private Supabase bucket, because the app's own disk is wiped when it restarts.
 - `VISIONOPS_API_URL` still works, so the backend can move to its own server later without code changes.
+
+## 24. Videos are sampled and checked in the background (2026-12-17)
+A free two-core server cannot check every frame. One worker thread handles one video at a time and saves each result at once. A job queue service would add an account and cost, for no gain at this size.
+
+## 25. Replay videos made from test images (2026-12-17)
+We found no free factory footage of the products our models know. Joining public test images gives videos whose right answer is known at every moment. They are always labelled as replays.
+
+## 26. One incident per video (2026-12-17)
+An incident for every flagged frame would flood the list. One incident names every event that met the user's conditions. The user sets those conditions before starting, so no separate approval is needed.
+
+## 27. Our own camera component (2026-12-17)
+Streamlit's built-in camera takes single snapshots. Ours (`frontend/visionops/camera.js`) adds start, pause and stop. It sends the next frame only after the last answer, so delays cannot build up.

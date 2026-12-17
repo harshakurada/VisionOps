@@ -140,7 +140,37 @@ def test_screens_show_real_results(site, api):
     assert not site.exception and not site.error
 
 
-def test_largest_photo_fits_in_memory(api):
+def finished(api, inspection_id: str) -> dict:
+    deadline = time.monotonic() + 240
+    while (row := api.inspection(inspection_id))["status"] == "processing":
+        assert time.monotonic() < deadline, "The video took too long"
+        time.sleep(0.5)
+    assert row["status"] == "completed", row["error"]
+    return row
+
+
+@pytest.mark.skipif(not (ROOT / "backend/videos.json").exists(), reason="No replay video is published yet")
+def test_replay_video_from_start_to_incident(api):
+    video = next(v for v in api.videos() if v["category"] == "bottle")
+    made = api.inspect_video("AST-9001", {"every_seconds": 1, "create_incident": True}, video_id=video["id"])
+    row = finished(api, made["id"])
+    frames = api.frames(made["id"])
+    assert [f["timestamp_ms"] for f in frames] == list(range(0, 24000, 1000))
+    right = sum(f["is_anomaly"] == f["details"]["truth"]["is_anomaly"] for f in frames)
+    assert right >= 20  # the video report measured 12 of 12 products
+    flagged = next(f for f in frames if f["is_anomaly"])
+    assert api.frame_picture(made["id"], flagged["timestamp_ms"])[:2] == b"\xff\xd8"
+    assert api.incident(row["details"]["incident_id"])["inspection_id"] == made["id"]
+    uploaded = api.inspect_video("AST-9001", {"every_seconds": 5},
+                                 upload=("clip.mp4", api.video_file(video["id"]), "video/mp4"))
+    assert finished(api, uploaded["id"])["details"]["clip"]["frames"] == 240
+    started = time.perf_counter()
+    assert "heatmap" in api.check_frame(api.frame_picture(made["id"], flagged["timestamp_ms"]), "AST-9001")
+    print(f"\nTiming: {len(frames)} video frames in {row['details']['processing_ms'] / 1000:.1f} s, model "
+          f"{row['latency_ms']} ms each, {right} right; one camera frame {time.perf_counter() - started:.2f} s")
+
+
+def test_largest_photo_fits_in_memory(api):  # must stay last, to include the video
     photo = io.BytesIO()
     Image.new("RGB", (8000, 6000), "grey").save(photo, "JPEG")  # 48 megapixels, like a phone's best mode
     made = api.inspect_image("p.jpg", photo.getvalue(), "image/jpeg", "AST-9001", "image")

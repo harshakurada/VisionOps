@@ -19,6 +19,10 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /assets` | `id`, `name`, `category`, `location` |
 | `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `heatmap_url` |
 | `GET /inspections/{id}` | the same, plus `latency_ms`, `details` (`distance`, `distance_threshold`, `above_normal`, `normal_images`, `regions`) and `model` (`method`, `category`, `dataset`, `metrics`). Each region has `x`, `y`, `width`, `height`, `area` as shares of the image, and `score`. |
+| `GET /inspections/{id}/frames` | for videos, per checked frame: `timestamp_ms`, `score`, `is_anomaly`, `latency_ms`, `has_picture`, `details` (as for a photo, plus `truth` for replay videos) |
+| `GET /inspections/{id}/frames/{ms}/file` | A JPEG heatmap. Only flagged frames have one |
+| `GET /videos` | replay videos: `id`, `category`, `title`, `credit`, `seconds`, `segments` (`start_ms`, `end_ms`, `is_anomaly`, `defect_type`) |
+| `GET /videos/{id}/file` | An MP4 |
 | `GET /inspections/{id}/file` | A JPEG. `view` is `original` or `heatmap` |
 | `GET /models` | the active model of each category: `method`, `category`, `dataset`, `metrics` |
 | `GET /documents` | `id`, `title`, `license`, `pages`, `status`, `created_at` |
@@ -51,7 +55,8 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /inspections/image` | form: `file`, `asset_id`, `source` (`image` or `webcam`). Returns the saved inspection plus `heatmap` (base64 JPEG). |
 | `POST /dataset-images/{id}/inspect` | nothing. Checks a public test image without saving. Adds `truth` (`is_anomaly`, `defect_type`, `has_mask`). |
 | `POST /experiments/import` | nothing (admin). Loads the newest measured results and makes their models active. |
-| `POST /inspections/video` | form: `file`, `asset_id`. Returns `id` and `status` straight away. |
+| `POST /inspections/video` | form: `asset_id`, and `file` or `video_id`. Optional: `every_seconds` (0.5 to 10), `create_incident`, `min_score`, `min_frames`, `severity`. Returns `id` and `status` straight away. Follow it with `GET /inspections/{id}`: for videos, `details` has `planned`, `clip`, `rule`, `events`, `processing_ms` and `incident_id`. |
+| `POST /inspections/check` | form: `file`, `asset_id`. Checks one live camera frame. Nothing is saved. |
 | `POST /documents` | form: `file`, `title`, `license` |
 | `POST /assistant/ask` | `question`, `conversation_id`. Returns `answer`, `conversation_id`, `citations` (`title`, `page`). |
 | `POST /agent/runs` | `goal`, `inspection_id` |

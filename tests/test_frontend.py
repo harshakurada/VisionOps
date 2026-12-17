@@ -76,6 +76,7 @@ def test_sample_mode_has_no_metrics_and_no_fake_ai():
     assert provider.experiments() == [] and provider.datasets() == []
     assert all(r["heatmap_url"] is None for r in provider.inspections())
     for action in (provider.ask, provider.inspect_image, provider.inspect_dataset_image, provider.load_results, provider.inspect_video,
+                   provider.check_frame,
                    provider.upload_document, provider.start_agent_run):
         with pytest.raises(NotConnected):
             action("anything")
@@ -267,6 +268,25 @@ RESULT = {
 }
 
 
+def video_frame(second: int, flagged: bool, defective: bool) -> dict:
+    return {"timestamp_ms": second * 1000, "score": 0.8 if flagged else 0.2, "is_anomaly": flagged, "latency_ms": 10,
+            "has_picture": flagged, "details": {**RESULT["details"], "truth": {
+                "is_anomaly": defective, "defect_type": "crack" if defective else None}}}
+
+
+FRAMES = [video_frame(0, True, True), video_frame(1, True, True), video_frame(2, True, False),
+          video_frame(3, False, False)]
+VIDEO = {
+    "id": "INS-0002", "created_at": "2026-01-01T00:00:00+00:00", "asset_id": "AST-0001", "asset_name": "Line 1",
+    "source": "video", "status": "completed", "score": 0.8, "threshold": 0.5, "is_anomaly": True, "latency_ms": 10,
+    "heatmap_url": "x", "model": RESULT["model"], "error": None, "details": {
+        "video": "Replay of bottles", "replay": "mvtec_ad-bottle", "every_ms": 1000, "processing_ms": 2500,
+        "rule": {"min_score": 0.6, "min_frames": 2, "severity": "medium"}, "incident_id": "INC-0009",
+        "clip": {"seconds": 3.9, "frames": 40}, "events": [
+            {"start_ms": 0, "end_ms": 2000, "peak_ms": 0, "peak_score": 0.8, "frames": 3}]}}
+STARTED = []
+
+
 def inspection_reply(request: httpx.Request) -> httpx.Response:
     path = request.url.path.removeprefix("/api/v1/")
     encoded = base64.b64encode(png((64, 64))).decode()
@@ -275,6 +295,19 @@ def inspection_reply(request: httpx.Request) -> httpx.Response:
     if path.endswith("/inspect"):
         return httpx.Response(200, json={**RESULT, "heatmap": encoded, "truth": {
             "is_anomaly": False, "defect_type": None, "has_mask": True}})
+    if path == "videos":
+        return httpx.Response(200, json={"items": [{
+            "id": "mvtec_ad-bottle", "category": "bottle", "title": "Replay of bottles", "credit": "C",
+            "seconds": 4.0, "segments": [{}, {}]}]})
+    if path == "inspections/check":
+        return httpx.Response(200, json={**RESULT, "heatmap": encoded})
+    if path == "inspections/video":
+        STARTED.append(request.content)
+        return httpx.Response(202, json={"id": "INS-0002", "status": "processing"})
+    if path == "inspections/INS-0002":
+        return httpx.Response(200, json=VIDEO)
+    if path == "inspections/INS-0002/frames":
+        return httpx.Response(200, json={"items": FRAMES})
     row = {**RESULT, "id": "INS-0001", "created_at": "2026-01-01T00:00:00+00:00", "asset_id": "AST-0001",
            "asset_name": "Line 1", "source": "image", "heatmap_url": "inspections/INS-0001/file?view=heatmap"}
     if path == "inspections":
@@ -305,7 +338,7 @@ def test_checking_a_dataset_image(monkeypatch):
     assert not app.exception, app.exception
     shown = {m.label: m.value for m in app.metric}
     assert shown == {"Anomaly score": "0.80", "Distance from normal": "1.50x", "More unusual than": "100% of normal",
-                     "Category": "Bottle"}
+                     "Category": "Bottle", "Model time": "10 ms"}
     assert any("Model is wrong" in b.value or "model is wrong" in b.value for b in app.markdown)
     app.run()
     assert app.metric  # the result stays when the page refreshes
@@ -317,3 +350,54 @@ def test_reviewing_a_saved_inspection(monkeypatch):
     app = live_view(monkeypatch, "anomaly_analysis")
     assert "Anomaly score" in [m.label for m in app.metric]
     assert any("flagged 80% of the defective ones" in c.value for c in app.caption)
+
+
+def test_checking_a_replay_video(monkeypatch):
+    STARTED.clear()
+    app = live_view(monkeypatch, "video_inspection")
+    app.number_input[0].set_value(3)
+    button(app, "Start inspection").click().run()
+    assert not app.exception, app.exception
+    sent = dict(pair.split("=") for pair in STARTED[0].decode().split("&"))
+    assert sent == {"asset_id": "AST-0001", "video_id": "mvtec_ad-bottle", "every_seconds": "1.0", "min_score": "0.6",
+                    "create_incident": "true", "min_frames": "3", "severity": "medium"}
+    shown = {m.label: m.value for m in app.metric}
+    assert shown == {"Frames checked": "4 of 40", "Flagged frames": "3", "Right verdicts": "3 of 4",
+                     "Model time per frame": "10 ms", "Total processing": "2.5 s"}
+    assert any("INC-0009" in w.value for w in app.warning)
+    moment = next(s for s in app.selectbox if s.label == "Flagged moment")
+    moment.select(2000).run()
+    assert any("false alarm" in c.value for c in app.caption)  # a wrong verdict is shown as wrong
+    assert any("not continuous real-time" in c.value for c in app.caption)
+
+
+def test_a_failed_video_shows_the_reason(monkeypatch):
+    monkeypatch.setitem(VIDEO, "status", "failed")
+    monkeypatch.setitem(VIDEO, "error", "The app restarted.")
+    app = live_view(monkeypatch, "video_inspection")
+    button(app, "Start inspection").click().run()
+    assert "The app restarted." in [e.value for e in app.error]
+
+
+def test_uploaded_videos_are_sent_as_files():
+    def handler(request):
+        assert request.url.path == "/api/v1/inspections/video"
+        assert b'filename="my.mp4"' in request.content and b'name="every_seconds"' in request.content
+        return httpx.Response(202, json={"id": "INS-0002"})
+
+    api(handler).inspect_video("AST-0001", {"every_seconds": 2}, upload=("my.mp4", b"x", "video/mp4"))
+
+
+def test_webcam_page_with_a_backend(monkeypatch):
+    app = live_view(monkeypatch, "webcam_inspection")  # the camera itself needs a browser
+    assert [s.value for s in app.subheader] == ["Camera", "Last checked frame"]
+    app.session_state["camera_last"] = {"result": {**RESULT, "heatmap": None}, "content": png((64, 64)),
+                                        "asset": "AST-0001"}
+    app.session_state["camera_log"] = [{"created_at": "2026-01-01T00:00:00+00:00", "score": 0.8, "is_anomaly": True,
+                                        "model_ms": 10, "server_ms": 50}]
+    app.run()
+    assert not app.exception, app.exception
+    shown = {m.label: m.value for m in app.metric}
+    assert (shown["Frames checked"], shown["Typical model time"], shown["Typical server time"]) == ("1", "10 ms", "50 ms")
+    button(app, "Save this frame").click().run()
+    assert not app.exception and not app.error

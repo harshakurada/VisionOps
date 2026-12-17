@@ -15,7 +15,7 @@ Everything happens in the browser. Never put a secret key in this repository or 
 
 Run it only once. If it fails, nothing is changed, so it is safe to fix the cause and run it again.
 
-Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos.
+Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos. [004_video.sql](../database/migrations/004_video.sql) adds video inspection.
 
 ## 3. Create your login
 

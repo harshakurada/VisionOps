@@ -13,7 +13,7 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Backend API, database, login | Built and tested. Setup steps: [docs/setup.md](docs/setup.md) |
 | Datasets (MVTec AD, VisA) | Pipeline and Datasets page built: [docs/datasets.md](docs/datasets.md) |
 | Anomaly detection (PatchCore, PaDiM) | Built: [method](docs/vision-model.md), [measured results](docs/model-report.md) |
-| Video inspection | Not built yet |
+| Video and webcam inspection | Built: [how it works](docs/video.md), [measured results](docs/video-report.md) |
 | RAG assistant, agent, automation | Not built yet |
 
 Without its secrets, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
@@ -49,7 +49,8 @@ backend/visionops_api/        login checks, routes, database and file access
 backend/release.json          where the published models are, with their fingerprints
 backend/visionops_data/       dataset index, checks, preprocessing, report
 backend/fit.py                prepares the datasets, then fits and evaluates the models on GitHub's machines
-backend/visionops_vision/     detectors, metrics, heatmaps, live inspection
+backend/make_videos.py        makes and checks the replay videos on GitHub's machines
+backend/visionops_vision/     detectors, metrics, heatmaps, live inspection, video reading
 database/migrations/          database setup scripts, run in number order
 tests/                        automated tests
 docs/                         architecture, API contract, decisions, diary

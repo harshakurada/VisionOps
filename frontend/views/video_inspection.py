@@ -76,17 +76,21 @@ with left:
             st.rerun()
     needs_backend("The anomaly model")
 
+with right:
+    section("Preview")
+    if clip:
+        st.video(clip)
+    else:
+        empty_state("No video selected", "Choose a video to preview it here.", ":material/movie:")
+    if running:
+        video_progress(job["id"])
+    elif row and row["status"] == "failed":
+        st.error("The check failed. The reason is below.")
+    elif row:
+        st.success(f"Finished: {'anomalies detected' if row['is_anomaly'] else 'nothing unusual found'}. The full "
+                   "result is below.", icon=":material/arrow_downward:")
 if row and not running:
     section("Result")
     video_result(row, clip)
-else:
-    with right:
-        section("Preview")
-        if clip:
-            st.video(clip)
-        else:
-            empty_state("No video selected", "Choose a video to preview it here.", ":material/movie:")
-        if running:
-            video_progress(job["id"])
 if replay:
     st.caption(f"Replay video: {replay['credit']}")
