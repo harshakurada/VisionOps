@@ -1,0 +1,45 @@
+name: Debug
+on: { push: { branches: [module-4-video] } }
+permissions: { contents: read }
+jobs:
+  stuck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+      POSTGREST_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: Install
+        shell: bash
+        run: |
+          S=$SECONDS; pip install -q uv
+          timeout 240 uv pip install -v --system -r frontend/requirements.txt pytest==9.1.1 py-spy > inst.txt 2>&1; echo "::notice::install code $? after $((SECONDS-S)) s"
+          grep -iE "building|build|sdist|error|failed" inst.txt | tail -12 | cut -c1-200 | python -c "import sys; print('::notice::build lines %0A'+sys.stdin.read().replace('\n','%0A'))"
+      - name: Database
+        shell: bash
+        run: |
+          for file in tests/sql/supabase_stub.sql database/migrations/*.sql tests/sql/seed.sql; do timeout 60 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$file"; done
+          docker run -d --name rest --network host -e PGRST_DB_URI="$DATABASE_URL" -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=service_role postgrest/postgrest:v16.8
+          for i in $(seq 30); do curl -sf "$POSTGREST_URL/assets" > /dev/null && break; sleep 1; done; echo "::notice::database ready"
+      - name: Tests
+        shell: bash
+        run: |
+          python -m pytest -q tests/test_backend.py > out.txt 2>&1 &
+          P=$!; for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 2; done
+          if kill -0 $P 2>/dev/null; then echo "::notice::STILL ALIVE"; sudo env "PATH=$PATH" py-spy dump --native --pid $P > spy.txt 2>&1; fi
+          python - <<'PY'
+          import pathlib
+          for f in ("out.txt","spy.txt"):
+              p=pathlib.Path(f)
+              if p.exists(): print("::notice::"+f+"%0A"+p.read_text()[-3500:].replace("%","%25").replace("\n","%0A"))
+          PY
+          kill -9 $P || true
