@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 from visionops_data.store import NotPrepared
 
 from .auth import Admin, AnyUser
-from .errors import Problem, not_built
+from .errors import Problem
 from .routes import NEWEST, db, with_asset_name
 from .schemas import RecordId
 
@@ -104,7 +104,7 @@ def inspections(request: Request, user: AnyUser):
 @router.get("/inspections/{inspection_id}")
 def inspection(request: Request, inspection_id: RecordId, user: AnyUser):
     row = db(request).one("inspections", "inspection", id=f"eq.{inspection_id}",
-                          select=f"{LIST},latency_ms,details,model_versions({MODEL})")
+                          select=f"{LIST},latency_ms,details,error,model_versions({MODEL})")
     model = described(row.pop("model_versions"))
     return {**listed(row), "model": model}
 
@@ -137,11 +137,6 @@ def inspect_image(
         **result, "asset_id": asset_id, "source": source, "model_version_id": model["id"],
         "file_path": f"{name}-original.jpg", "heatmap_path": f"{name}-heatmap.jpg"})
     return {**inspection(request, new_id, user), "heatmap": b64encode(heatmap).decode()}
-
-
-@router.post("/inspections/video")
-def inspect_video(user: AnyUser):
-    raise not_built("Video inspection")
 
 
 @router.post("/dataset-images/{image_id}/inspect")

@@ -1,0 +1,60 @@
+# Makes the replay videos from the published test images, checks them with the fitted models, and publishes them
+# as a release for the website. Standard machines are free for public repositories.
+name: Make replay videos
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [module-4-video]
+    paths: [backend/make_videos.py, backend/visionops_vision/video.py, .github/workflows/videos.yml]
+
+permissions:
+  contents: write  # only to save the report and publish the release
+
+concurrency: { group: videos, cancel-in-progress: true }
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TAG: videos-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q -r backend/requirements.txt pytest==9.1.1
+      - run: pytest -q tests/test_vision.py -k video
+      - name: Make and check the videos
+        shell: bash
+        run: |
+          set -o pipefail
+          python backend/make_videos.py --out out --work "$RUNNER_TEMP/work" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" 2>&1 | tee out.txt
+          echo "::notice::$(grep '^- ' docs/video-report.md | tr '\n' ' ') $(du -sh out | cut -f1)"
+      - name: Publish the videos for the website
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Replay videos for the VisionOps website. Each shows public test images one after another. They were not filmed. For research and teaching only.
+
+          - **MVTec AD** files (`mvtec_ad-*`): adapted from MVTec AD by P. Bergmann et al., CVPR 2019. Images were resized, compressed and joined into videos. Licence: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), non-commercial use only. [Original](https://www.mvtec.com/company/research/datasets/mvtec-ad)
+          - **VisA** files (`visa-*`): adapted from VisA by Y. Zou et al., ECCV 2022, in the same way. Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Original](https://github.com/amazon-science/spot-diff)
+          NOTES
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Replay videos" --notes-file notes.md --latest=false
+      - name: Save the report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/video-report.md backend/videos.json
+          git commit -qm "Add the measured replay videos"
+          git pull -q --rebase && git push -q
+      - if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          file = pathlib.Path("out.txt")
+          text = re.sub(r"\x1b\[[0-9;]*m", "", file.read_text(errors="replace"))[-3500:] if file.exists() else "no output"
+          print("::error::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          PY

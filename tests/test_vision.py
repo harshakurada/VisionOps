@@ -244,3 +244,65 @@ def test_whole_run_and_live_service(small_networks, tmp_path):
     rows[0]["label"] = "anomaly"
     with pytest.raises(ValueError, match="normal images only"):
         evaluate.run_category("mvtec_ad", "bottle", rows, tmp_path, tmp_path / "models", "k")
+
+
+# Video ----------------------------------------------------------------------
+
+def test_video_frames_come_at_the_chosen_times(tmp_path):
+    from make_videos import encode
+    from visionops_vision.video import clip_facts, sampled_frames
+
+    shades = [40, 120, 200]  # each shown for 2 seconds
+    encode(tmp_path / "v.mp4", [Image.new("RGB", (101, 64), (s, s, s)) for s in shades])
+    assert clip_facts(tmp_path / "v.mp4") == {"seconds": pytest.approx(5.9), "frames": 60, "width": 100, "height": 64}
+    for every in (500, 1000, 2000):
+        frames = list(sampled_frames(tmp_path / "v.mp4", every))
+        assert [now for now, _ in frames] == list(range(0, 6000, every))
+        for now, content in frames:  # the frame at a change already shows the new picture
+            shade = np.asarray(Image.open(io.BytesIO(content)).convert("L")).mean()
+            assert shade == pytest.approx(shades[now // 2000], abs=3)
+    assert len(list(sampled_frames(tmp_path / "v.mp4", 10_000))) == 1
+
+
+def test_unusable_videos_are_refused(tmp_path):
+    from make_videos import encode
+    from visionops_vision.video import BadVideo, clip_facts
+
+    good = tmp_path / "good.mp4"
+    encode(good, [Image.new("RGB", (64, 64))])
+    cases = {
+        "text": b"not a video at all",
+        "playlist": b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n",  # must never be followed
+        "cut": good.read_bytes()[:400],
+        "header only": b"\0\0\0\x18ftypisom" + b"\0" * 50,
+        "empty": b"",
+    }
+    for name, content in cases.items():
+        (tmp_path / "bad").write_bytes(content)
+        with pytest.raises(BadVideo):
+            clip_facts(tmp_path / "bad")
+            pytest.fail(name)
+    encode(tmp_path / "long.mp4", [Image.new("RGB", (64, 64))] * 31)
+    with pytest.raises(BadVideo, match="62 seconds"):
+        clip_facts(tmp_path / "long.mp4")
+
+
+def test_video_events_join_neighbouring_frames():
+    from visionops_vision.video import find_events
+
+    flags = [(0, .2), (1, .6), (2, .9), (3, .7), (4, .1), (5, .8)]
+    frames = [{"timestamp_ms": s * 1000, "score": score, "is_anomaly": score >= 0.5} for s, score in flags]
+    assert find_events(frames) == [
+        {"start_ms": 1000, "end_ms": 3000, "peak_ms": 2000, "peak_score": .9, "frames": 3},
+        {"start_ms": 5000, "end_ms": 5000, "peak_ms": 5000, "peak_score": .8, "frames": 1}]
+    assert find_events([]) == []
+
+
+def test_replay_video_products_are_chosen_fairly():
+    from make_videos import choose
+
+    rows = [{"path": f"{kind}/{i}", "category": "bottle", "split": "test", "label": kind}
+            for kind in ("normal", "anomaly") for i in range(20)]
+    first = choose(rows, "bottle")
+    assert first == choose(rows[::-1], "bottle")  # always the same choice
+    assert sum(r["label"] == "anomaly" for r in first) == 6 and len({r["path"] for r in first}) == 12

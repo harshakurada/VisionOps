@@ -76,3 +76,16 @@ class ResearchFiles:
     def test_image(self, dataset: str, path: str) -> tuple[bytes, bytes]:
         """The exact model input of a test image, and a larger preview to draw the heatmap on."""
         return self._member(dataset, "input", path), self._member(dataset, "preview", path)
+
+
+class VideoLibrary:
+    """Replay videos made from public test images by backend/make_videos.py."""
+
+    def __init__(self, release: Release):
+        self._release = release
+
+    def items(self) -> list[dict]:
+        return json.loads(self._release.path("videos.json").read_text(encoding="utf-8"))["items"]
+
+    def path(self, video_id: str) -> Path:
+        return self._release.path(f"{video_id}.mp4")

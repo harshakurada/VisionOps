@@ -75,20 +75,34 @@ def storage(request: httpx.Request, saved={}) -> httpx.Response:
 
 
 @pytest.fixture(scope="module")
-def client(research):
+def client(research, tmp_path_factory):
     keys = SimpleNamespace(get_signing_key_from_jwt=lambda t: SimpleNamespace(key=KEY.public_key()))
     db = Database(os.environ["POSTGREST_URL"], "test-key")
     return TestClient(create_app(
         db, TokenVerifier(URL, keys), research, FileStore(URL, "secret", httpx.MockTransport(storage)),
-        stand_in_model))
+        stand_in_model, replay_library(tmp_path_factory.mktemp("videos"))))
+
+
+def replay_library(folder):
+    """Two products for 2 seconds each: a white one, labelled defective, and a black one, labelled normal."""
+    from make_videos import encode
+
+    encode(folder / "clip.mp4", [Image.new("RGB", (64, 64), shade) for shade in ("white", "black")])
+    segments = [{"start_ms": i * 2000, "end_ms": i * 2000 + 2000, "path": "x", "is_anomaly": i == 0,
+                 "defect_type": None if i else "crack"} for i in range(2)]
+    items = [{"id": f"mvtec_ad-{c}", "category": c, "title": f"Replay: {c}", "segments": segments, "seconds": 4.0}
+             for c in ("bottle", "cable")]
+    return SimpleNamespace(items=lambda: items, path=lambda video_id: folder / "clip.mp4")
 
 
 def stand_in_model(content, weights_path, picture=None):
     """Tests the API around the model. The real model is tested in test_vision.py and test_hosting.py."""
     if weights_path == "broken.npz":
         raise RuntimeError("no server")
-    Image.open(io.BytesIO(content)).verify()
-    return {"score": 0.8, "threshold": 0.5, "is_anomaly": True, "latency_ms": 12, "heatmap": photo((8, 8), "JPEG"),
+    with Image.open(io.BytesIO(content)) as image:
+        white = image.convert("L").getpixel((0, 0)) > 128 or image.width > 64  # every video here is 64 wide
+    return {"score": 0.8 if white else 0.1, "threshold": 0.5, "is_anomaly": white, "latency_ms": 12,
+            "heatmap": photo((8, 8), "JPEG"),
             "details": {"distance": 3.0, "distance_threshold": 2.0, "regions": []}}
 
 
@@ -256,7 +270,7 @@ def test_dashboard_matches_the_records(call):
 
 
 def test_unbuilt_features_say_so(call):
-    for path in ("/inspections/video", "/documents", "/assistant/ask", "/agent/runs"):
+    for path in ("/documents", "/assistant/ask", "/agent/runs"):
         assert call("admin", "POST", path, 503)["code"] == "not_available"
 
 
@@ -331,6 +345,103 @@ def test_a_failed_model_saves_nothing(call, research):
     assert send_photo(call, 503)["code"] == "model_unavailable"
     publish(research, result("bottle", "new.npz"))
     call("admin", "POST", "/experiments/import")
+    assert len(call("operator", "GET", "/inspections")["items"]) == before
+
+
+def start_video(call, status=202, content=None, who="operator", **data):
+    sent = {"files": {"file": ("my clip.mp4", content, "video/mp4")}} if content is not None else {}
+    return call(who, "POST", "/inspections/video", status, data={"asset_id": "AST-9001", **data}, **sent)
+
+
+def finished(client, call, made):
+    client.app.state.worker.wait()
+    return call("operator", "GET", f"/inspections/{made['id']}")
+
+
+def test_video_life(client, call):
+    assert [v["id"] for v in call("operator", "GET", "/videos")["items"]] == ["mvtec_ad-bottle", "mvtec_ad-cable"]
+    made = start_video(call, video_id="mvtec_ad-bottle", create_incident="true", severity="high")
+    assert made["status"] == "processing"
+    done = finished(client, call, made)
+    assert (done["status"], done["source"], done["score"], done["is_anomaly"]) == ("completed", "video", 0.8, True)
+    details = done["details"]
+    assert details["events"] == [{"start_ms": 0, "end_ms": 1000, "peak_ms": 0, "peak_score": 0.8, "frames": 2}]
+    assert details["planned"] == 4 and details["clip"]["frames"] == 40 and details["processing_ms"] > 0
+    assert done["latency_ms"] == 12 and done["model"]["category"] == "bottle"
+
+    frames = call("operator", "GET", f"/inspections/{made['id']}/frames")["items"]
+    assert [f["timestamp_ms"] for f in frames] == [0, 1000, 2000, 3000]
+    assert [f["has_picture"] for f in frames] == [f["is_anomaly"] for f in frames] == [True, True, False, False]
+    assert all(f["details"]["truth"]["is_anomaly"] == f["is_anomaly"] for f in frames)
+    assert "heatmap_path" not in frames[0]
+    headers = {"Authorization": f"Bearer {token('operator')}"}
+    file = f"/api/v1/inspections/{made['id']}/frames"
+    assert client.get(f"{file}/1000/file", headers=headers).content[:2] == b"\xff\xd8"
+    assert client.get(f"{file}/2000/file", headers=headers).status_code == 404
+    assert client.get("/api/v1/videos/mvtec_ad-bottle/file", headers=headers).content[4:8] == b"ftyp"
+    call("operator", "GET", "/videos/other/file", 404)
+
+    incident = call("operator", "GET", f"/incidents/{details['incident_id']}")
+    assert (incident["inspection_id"], incident["severity"]) == (made["id"], "high")
+    assert "0:00.0 to 0:01.0" in incident["description"]
+    actions = [a["action"] for a in call("admin", "GET", "/audit-logs")["items"]]
+    assert set(actions[:2]) == {"Incident created", "Inspection completed"}  # saved at the same moment
+    assert actions[2] == "Video inspection started"
+
+
+def test_no_incident_unless_the_conditions_are_met(client, call):
+    before = len(call("operator", "GET", "/incidents")["items"])
+    for rule in ({}, {"create_incident": "true", "min_frames": 3}, {"create_incident": "true", "min_score": 0.9}):
+        done = finished(client, call, start_video(call, video_id="mvtec_ad-bottle", **rule))
+        assert done["is_anomaly"] and "incident_id" not in done["details"]
+    assert len(call("operator", "GET", "/incidents")["items"]) == before
+
+
+def test_uploaded_video(client, call, monkeypatch, tmp_path):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    clip = client.app.state.videos.path("x").read_bytes()
+    done = finished(client, call, start_video(call, content=clip, every_seconds=0.5))
+    assert done["status"] == "completed" and done["details"]["video"] == "my clip.mp4"
+    frames = call("operator", "GET", f"/inspections/{done['id']}/frames")["items"]
+    assert len(frames) == 8 and "truth" not in frames[0]["details"]
+    start_video(call, 422, b"not a video")
+    start_video(call, 413, b"0" * (50 * 1024 * 1024 + 1))
+    assert not list(tmp_path.iterdir())  # uploads are always deleted
+
+
+def test_bad_video_requests(call):
+    start_video(call, 422)
+    start_video(call, 404, video_id="missing")
+    start_video(call, 422, video_id="../secret")
+    start_video(call, 409, video_id="mvtec_ad-cable")
+    start_video(call, 404, video_id="mvtec_ad-bottle", asset_id="AST-0000")
+    for setting in ({"every_seconds": 0.1}, {"min_score": 0.2}, {"min_frames": 0}, {"severity": "huge"}):
+        start_video(call, 422, video_id="mvtec_ad-bottle", **setting)
+
+
+def test_a_video_that_fails_says_why(client, call, research):
+    publish(research, result("bottle", "broken.npz"))
+    call("admin", "POST", "/experiments/import")
+    done = finished(client, call, start_video(call, video_id="mvtec_ad-bottle"))
+    publish(research, result("bottle", "new.npz"))
+    call("admin", "POST", "/experiments/import")
+    assert done["status"] == "failed" and "could not check this video" in done["error"]
+
+
+def test_a_restart_ends_unfinished_videos(client, call):
+    made = client.app.state.db.call(
+        "start_video", p_actor=USERS["operator"], p_asset_id="AST-9001", p_model_version_id=None, p_details={},
+        p_request_id="r")
+    client.app.state.worker.clean_up()
+    row = call("operator", "GET", f"/inspections/{made}")
+    assert row["status"] == "failed" and "restarted" in row["error"]
+
+
+def test_camera_frames_are_checked_but_not_saved(call):
+    before = len(call("operator", "GET", "/inspections")["items"])
+    sent = {"data": {"asset_id": "AST-9001"}, "files": {"file": ("f.jpg", photo(kind="JPEG"), "image/jpeg")}}
+    found = call("operator", "POST", "/inspections/check", **sent)
+    assert found["is_anomaly"] and found["heatmap"] and found["model"]["category"] == "bottle"
     assert len(call("operator", "GET", "/inspections")["items"]) == before
 
 
