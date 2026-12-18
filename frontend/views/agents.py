@@ -19,9 +19,9 @@ from visionops.data import ApiError, get_provider
 
 TOOLS = {
     "get_inspection_result": "Read the inspection", "get_machine_history": "Read the machine's history",
-    "search_maintenance_manual": "Searched the manuals", "retrieve_safety_procedure": "Looked up safety steps",
-    "generate_incident_report": "Wrote the report", "request_supervisor_approval": "Asked for approval",
-    "send_notification": "Told the team", "create_maintenance_ticket": "Created the ticket",
+    "search_maintenance_manual": "Search the manuals", "retrieve_safety_procedure": "Look up safety steps",
+    "generate_incident_report": "Write the report", "request_supervisor_approval": "Ask for approval",
+    "send_notification": "Tell the team", "create_maintenance_ticket": "Create the ticket",
 }
 CHOSEN_BY = {"rule": "Fixed step", "model": "Chosen by the model", "person": "Done by a person"}
 STEP_ICONS = {"completed": ":material/check_circle:", "failed": ":material/error:", "blocked": ":material/block:"}
@@ -142,7 +142,7 @@ def follow(run_id: str) -> None:
             act(lambda: provider.cancel_agent_run(run_id), "Cancelled. Nothing was changed.")
         if run.get("report"):
             show_report(run["report"])
-        section("Every step", "What the agent did, who chose it, and what came back. This is also in the audit log.")
+        section("Every step", "What the agent did, who chose it, and what came back. Each call also has an entry in the audit log.")
         for step in run.get("steps", []):
             show_step(step)
         if run.get("model"):
