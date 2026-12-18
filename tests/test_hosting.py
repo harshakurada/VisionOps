@@ -98,7 +98,7 @@ def site():
 
 @pytest.fixture(scope="module")
 def api(site):
-    address = own_backend(os.environ["SUPABASE_URL"], SECRET)
+    address = own_backend(os.environ["SUPABASE_URL"], SECRET, "")
     assert sum(t.name == "visionops-api" for t in threading.enumerate()) == 1  # every visitor shares one
     assert httpx.get(f"{address}/health").json() == {"status": "ok", "database": "ready"}
     print(f"\nMemory before any inspection: {memory_gb('VmRSS'):.2f} GB")

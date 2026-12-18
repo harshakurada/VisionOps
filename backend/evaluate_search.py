@@ -131,6 +131,8 @@ def run(report: Path) -> None:
         "## Questions missed in the first 5", "", *(misses or ["None."]), "",
         "## Limits", "",
         "- We wrote the questions ourselves after reading the manuals, so they may be easier than real ones.",
+        "- The questions avoid the manuals' own words on purpose. That favours the search by meaning, so the gap to "
+        "keyword search would be smaller with questions that use the exact terms.",
         f"- {count} questions are few: one question is {1 / count:.0%}.",
         "- This measures the search only. How good the written answers are has not been measured yet.", "",
         "## Manuals", "", *(f"- [{title}]({url})" for title, url in MANUALS.values()), "",

@@ -40,3 +40,10 @@
 - The tests caught two mistakes: damaged videos caused an unclear error, and an internal file name was sent to the browser.
 - Checked in Chrome with a simulated camera: start, pause, resume, stop, refused permission, server error and lost connection.
 - Not tested: a real camera, and speed on Streamlit's free server.
+
+## 2026-12-18: Module 5, manuals and the assistant
+- Built PDF upload, passages, embeddings, search by meaning, and an assistant whose every statement is checked against its source.
+- Measured the search on 40 questions about three public manuals: the right page was in the first 5 results for 88%, against 52% for keyword search. See [search-report.md](search-report.md).
+- The tests caught two mistakes: a page with one short instruction was dropped, and the newest version of a library had removed functions we used.
+- The Llama models we had planned on Groq were shut down in August 2026, so the assistant uses gpt-oss.
+- Not tested: real answers from Groq, which need a key.
