@@ -86,3 +86,19 @@ An incident for every flagged frame would flood the list. One incident names eve
 
 ## 27. Our own camera component (2026-12-17)
 Streamlit's built-in camera takes single snapshots. Ours (`frontend/visionops/camera.js`) adds start, pause and stop. It sends the next frame only after the last answer, so delays cannot build up.
+
+
+## 28. The embedding model runs without PyTorch (2026-12-18)
+onnxruntime runs the publisher's own ONNX file of bge-small. It needs less memory than a second PyTorch model and no extra framework. The file's fingerprint is kept in `backend/models.json`.
+
+## 29. Passages never cross a page (2026-12-18)
+A sentence cut by a page break may be found less well, but every page reference is exact. For a maintenance manual that matters more.
+
+## 30. Answers are lists of checked statements (2026-12-18)
+Asking a language model to cite its sources is not enough, because it can cite wrongly. It has to reply with statements that name their sources. Our code removes those without a real source, or with a number the source does not contain. See [knowledge.md](knowledge.md).
+
+## 31. Machine records are sources too (2026-12-18)
+"Why was this machine flagged?" cannot be answered from a manual. Inspections and incidents are written out as text by our code and cited like a passage, so the same checks apply.
+
+## 32. PDFs are not kept (2026-12-18)
+Only the text is needed for searching, and Supabase's free plan has 1 GB for files. If the way of splitting changes, manuals have to be added again.

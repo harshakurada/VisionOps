@@ -25,7 +25,9 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /videos/{id}/file` | An MP4 |
 | `GET /inspections/{id}/file` | A JPEG. `view` is `original` or `heatmap` |
 | `GET /models` | the active model of each category: `method`, `category`, `dataset`, `metrics` |
-| `GET /documents` | `id`, `title`, `license`, `pages`, `status`, `created_at` |
+| `GET /documents` | `id`, `title`, `license`, `pages`, `passages`, `status`, `error`, `created_at` |
+| `GET /conversations` | your own: `id`, `title`, `created_at` |
+| `GET /conversations/{id}` | `messages`: `role`, `content`, `model`, `created_at`, and for answers `details`, with the same fields as a reply of `POST /assistant/ask` |
 | `GET /agent/runs` | `id`, `goal`, `status`, `created_at` |
 | `GET /agent/runs/{id}` | the same, plus `steps` (`step_no`, `tool`, `status`) |
 | `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `asset_name`, `inspection_id`, `description`) |
@@ -57,8 +59,10 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /experiments/import` | nothing (admin). Loads the newest measured results and makes their models active. |
 | `POST /inspections/video` | form: `asset_id`, and `file` or `video_id`. Optional: `every_seconds` (0.5 to 10), `create_incident`, `min_score`, `min_frames`, `severity`. Returns `id` and `status` straight away. Follow it with `GET /inspections/{id}`: for videos, `details` has `planned`, `clip`, `rule`, `events`, `processing_ms` and `incident_id`. |
 | `POST /inspections/check` | form: `file`, `asset_id`. Checks one live camera frame. Nothing is saved. |
-| `POST /documents` | form: `file`, `title`, `license` |
-| `POST /assistant/ask` | `question`, `conversation_id`. Returns `answer`, `conversation_id`, `citations` (`title`, `page`). |
+| `POST /documents` | form: `file` (PDF, up to 30 MB and 600 pages), `title`, `license`. Returns `id` and `status` straight away. Follow it with `GET /documents`. |
+| `DELETE /documents/{id}` | nothing (admin) |
+| `POST /search` | `query`, optional `document_id` and `limit`. Returns `items`: `title`, `page`, `content`, `similarity`. Uses no language model. |
+| `POST /assistant/ask` | `question`, optional `conversation_id` and `asset_id`. Returns `answer` (plain text), `conversation_id`, `model`, `answered` (`yes`, `partly` or `no`), `statements` (`text`, `sources`), `missing`, `removed`, `notes`, `searched_for`, `machine` and `citations` (`number`, `kind`, `id`, `title`, `page`, `text`). |
 | `POST /agent/runs` | `goal`, `inspection_id` |
 
 ## Allowed values

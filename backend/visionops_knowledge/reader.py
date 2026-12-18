@@ -106,7 +106,7 @@ def page_passages(text: str) -> list[str]:
 
     def keep() -> None:
         passage = "".join(joint + piece for joint, piece in current).strip()
-        if sum(c.isalpha() for c in passage) >= 30:
+        if sum(c.isalpha() for c in passage) >= 15:
             passages.append(passage)
 
     for piece in sentences(text):

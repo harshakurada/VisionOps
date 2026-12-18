@@ -26,20 +26,11 @@ jobs:
         working-directory: backend
         run: |
           set -o pipefail
-          if [ -f search_questions.json ]; then
-            python evaluate_search.py run ../docs/search-report.md 2>&1 | tee ../out.txt
-          else  # the questions are written from this text
-            python evaluate_search.py text ../manual-text 2>&1 | tee ../out.txt
-          fi
+          python evaluate_search.py run ../docs/search-report.md 2>&1 | tee ../out.txt
       - name: Save
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -d manual-text ]; then
-            git switch -q -c manual-text && git add manual-text
-            git commit -qm "Text of the public manuals, temporary" && git push -qf origin manual-text
-            exit 0
-          fi
           git add docs/search-report.md
           git diff --cached --quiet && exit 0
           git commit -qm "Update the manual search report"

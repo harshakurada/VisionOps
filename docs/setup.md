@@ -15,7 +15,7 @@ Everything happens in the browser. Never put a secret key in this repository or 
 
 Run it only once. If it fails, nothing is changed, so it is safe to fix the cause and run it again.
 
-Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos. [004_video.sql](../database/migrations/004_video.sql) adds video inspection.
+Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos. [004_video.sql](../database/migrations/004_video.sql) adds video inspection. [005_knowledge.sql](../database/migrations/005_knowledge.sql) adds manuals, search and the assistant.
 
 ## 3. Create your login
 
@@ -37,6 +37,7 @@ In the Streamlit app, open **Settings > Secrets** and paste this with your own v
 SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 SUPABASE_SECRET_KEY = "sb_secret_..."
+GROQ_API_KEY = "gsk_..."
 ```
 
 The secret key is in Supabase under **Settings > API Keys**. It is used only on the server, never in a visitor's browser. Paste it only into Streamlit's secrets, then reboot the app. If `VISIONOPS_API_URL` is still there, it is ignored.
@@ -52,13 +53,20 @@ In the app, open **Datasets** and click **Load MVTec AD records** and **Load Vis
 
 The **Fit models** workflow on GitHub publishes the models. It only has to run again when the method changes.
 
+## 7. Turn on the assistant
+
+1. Sign in at [console.groq.com/keys](https://console.groq.com/keys), click **Create API Key** and copy the key. The free plan needs no payment card.
+2. In Streamlit's secrets, add the line `GROQ_API_KEY = "..."` with your key, save, and reboot the app.
+3. Open **Knowledge Center** and add a PDF manual you are allowed to use. Wait until its status is **Ready**.
+4. Open **AI Assistant** and ask a question.
+
 ## Roles
 
 | Action | Operator | Engineer | Admin |
 | --- | --- | --- | --- |
 | View pages, run inspections, report incidents | Yes | Yes | Yes |
 | Update incidents, decide approvals, add documents, start agent runs | No | Yes | Yes |
-| Add machines, load datasets and models, manage rules, view audit logs | No | No | Yes |
+| Add machines, delete documents, load datasets and models, manage rules, view audit logs | No | No | Yes |
 
 ## Deployment
 
