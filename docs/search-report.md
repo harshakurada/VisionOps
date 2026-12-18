@@ -17,7 +17,7 @@ The best similarity was 0.56 to 0.81 for the answerable questions, and 0.47 to 0
 
 ## Speed
 
-On GitHub's machine: 77 ms to process one passage, 5 ms for one question.
+On GitHub's machine: 138 ms to process one passage, 9 ms for one question.
 
 ## Questions missed in the first 5
 
@@ -30,6 +30,7 @@ On GitHub's machine: 77 ms to process one passage, 5 ms for one question.
 ## Limits
 
 - We wrote the questions ourselves after reading the manuals, so they may be easier than real ones.
+- The questions avoid the manuals' own words on purpose. That favours the search by meaning, so the gap to keyword search would be smaller with questions that use the exact terms.
 - 40 questions are few: one question is 2%.
 - This measures the search only. How good the written answers are has not been measured yet.
 
