@@ -183,10 +183,23 @@ class ApiProvider:
             files={"file": (name, content, "application/pdf")}, data={"title": title, "license": license_name},
         )
 
-    def ask(self, question, conversation_id=None):
-        return self._send(
-            "POST", "assistant/ask", json={"question": question, "conversation_id": conversation_id}
-        )
+    def delete_document(self, document_id):
+        return self._send("DELETE", f"documents/{document_id}")
+
+    def search(self, query, document_id=None, limit=5):
+        """Passages from the manuals, closest in meaning first."""
+        found = self._send("POST", "search", json={"query": query, "document_id": document_id, "limit": limit})
+        return found.get("items", [])
+
+    def ask(self, question, conversation_id=None, asset_id=None):
+        return self._send("POST", "assistant/ask", json={
+            "question": question, "conversation_id": conversation_id, "asset_id": asset_id})
+
+    def conversations(self):
+        return self._items("conversations")
+
+    def conversation(self, conversation_id):
+        return self._send("GET", f"conversations/{conversation_id}")
 
     def start_agent_run(self, goal, inspection_id=None):
         return self._send("POST", "agent/runs", json={"goal": goal, "inspection_id": inspection_id})

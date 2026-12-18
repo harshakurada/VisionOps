@@ -8,8 +8,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from .dataset_routes import router as dataset_router
+from .document_worker import DocumentWorker
 from .errors import Problem
 from .inspection_routes import router as inspection_router
+from .knowledge_routes import router as knowledge_router
 from .routes import router
 from .video_routes import router as video_router
 from .video_worker import VideoWorker
@@ -23,13 +25,16 @@ def _reply(request: Request, status: int, code: str, message: str) -> JSONRespon
     return JSONResponse({"error": error}, status_code=status, headers={"X-Request-ID": request_id or ""})
 
 
-def create_app(db, verifier, research=None, files=None, inspector=None, videos=None) -> FastAPI:
+def create_app(db, verifier, research=None, files=None, inspector=None, videos=None, embedder=None,
+               llm=None) -> FastAPI:
     app = FastAPI(title="VisionOps AI", docs_url="/api/v1/docs", redoc_url=None,
                   openapi_url="/api/v1/openapi.json")
     app.state.db, app.state.verifier = db, verifier
     app.state.research, app.state.files = research, files
     app.state.inspector = inspector  # (photo, weights path, picture for the heatmap) -> result
     app.state.videos, app.state.worker = videos, VideoWorker(db, files, inspector)
+    app.state.embedder, app.state.llm = embedder, llm
+    app.state.documents = DocumentWorker(db, embedder)
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
@@ -61,4 +66,5 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.include_router(video_router, prefix="/api/v1")  # before inspections, whose paths are more general
     app.include_router(inspection_router, prefix="/api/v1")
     app.include_router(dataset_router, prefix="/api/v1")
+    app.include_router(knowledge_router, prefix="/api/v1")
     return app

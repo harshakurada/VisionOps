@@ -77,7 +77,7 @@ def test_sample_mode_has_no_metrics_and_no_fake_ai():
     assert all(r["heatmap_url"] is None for r in provider.inspections())
     for action in (provider.ask, provider.inspect_image, provider.inspect_dataset_image, provider.load_results, provider.inspect_video,
                    provider.check_frame,
-                   provider.upload_document, provider.start_agent_run):
+                   provider.upload_document, provider.delete_document, provider.search, provider.start_agent_run):
         with pytest.raises(NotConnected):
             action("anything")
 
@@ -314,6 +314,26 @@ def inspection_reply(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"items": [row]})
     if path == "inspections/INS-0001":
         return httpx.Response(200, json=row)
+    if path == "documents":
+        return httpx.Response(200, json={"items": [
+            {"id": "DOC-0001", "title": "Motor manual", "pages": 9, "passages": 20, "license": "L", "status": "ready",
+             "error": None, "created_at": "2026-01-01T00:00:00+00:00"},
+            {"id": "DOC-0002", "title": "Scan", "pages": 1, "passages": None, "license": "L", "status": "failed",
+             "error": "The app restarted.", "created_at": "2026-01-01T00:00:00+00:00"}]})
+    if path == "search":
+        assert json.loads(request.content) == {"query": "grease", "document_id": None, "limit": 5}
+        return httpx.Response(200, json={"items": [
+            {"id": 1, "document_id": "DOC-0001", "title": "Motor manual", "page": 4, "content": "Use 12 g.",
+             "similarity": 0.7}]})
+    if path == "conversations":
+        return httpx.Response(200, json={"items": [
+            {"id": "c0", "title": "Old talk", "created_at": "2026-01-01T00:00:00+00:00"}]})
+    if path == "conversations/c0":
+        return httpx.Response(200, json={"id": "c0", "messages": [
+            {"role": "user", "content": "An old question"},
+            {"role": "assistant", "content": "x", "model": "m", "details": ANSWER}]})
+    if path == "assistant/ask":
+        return httpx.Response(200, json={**ANSWER, "conversation_id": "c1", "model": "m", "answer": "x"})
     if path == "assets":
         return httpx.Response(200, json={"items": [{"id": "AST-0001", "name": "Line 1", "category": "bottle"}]})
     return dataset_reply(request)
@@ -401,3 +421,46 @@ def test_webcam_page_with_a_backend(monkeypatch):
     assert (shown["Frames checked"], shown["Typical model time"], shown["Typical server time"]) == ("1", "10 ms", "50 ms")
     button(app, "Save this frame").click().run()
     assert not app.exception and not app.error
+
+
+# Manuals and the assistant --------------------------------------------------
+
+ANSWER = {
+    "answered": "partly", "statements": [{"text": "Use 12 g. ![x](https://evil.test/a.png)", "sources": [2]}],
+    "missing": "the interval", "removed": 1, "notes": ["No machine called M-102 is registered here."],
+    "searched_for": "How much grease?", "machine": None,
+    "citations": [{"number": 2, "kind": "manual", "id": "DOC-0001", "title": "Motor manual", "page": 4,
+                   "text": "Use 12 g."}]}
+
+
+def test_searching_the_manuals(monkeypatch):
+    app = live_view(monkeypatch, "knowledge")
+    assert any("The app restarted." in w.value for w in app.warning)  # why a manual failed
+    next(t for t in app.text_input if t.label == "What are you looking for?").input("grease")
+    button(app, "Search").click().run()
+    assert not app.exception and not app.error
+    assert "Use 12 g." in [t.value for t in app.text]
+    assert any("Page 4" in m.value for m in app.markdown)
+
+
+def test_asking_the_assistant(monkeypatch):
+    app = live_view(monkeypatch, "assistant")
+    app.chat_input[0].set_value("How much?").run()
+    assert not app.exception and not app.error
+    assert [m.name for m in app.chat_message] == ["user", "assistant"]
+    shown = " ".join(m.value for m in app.markdown)
+    assert "Use 12 g" in shown and ":gray-badge[2]" in shown
+    assert "![x](" not in shown  # text from the model can never load a picture or a link
+    assert any("page 4" in e.label for e in [*app.expander, *app.status])
+    assert any("the interval" in i.value for i in app.info)
+    assert any("were removed" in c.value for c in app.caption)
+    assert app.session_state["conversation_id"] == "c1"
+    button(app, "New conversation").click().run()
+    assert not app.chat_message and app.session_state["conversation_id"] is None
+
+
+def test_opening_an_earlier_conversation(monkeypatch):
+    app = live_view(monkeypatch, "assistant")
+    next(s for s in app.selectbox if s.label == "Earlier conversations").select_index(0).run()
+    assert not app.exception and not app.error
+    assert len(app.chat_message) == 2 and app.session_state["conversation_id"] == "c0"

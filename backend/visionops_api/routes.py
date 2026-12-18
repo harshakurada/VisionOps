@@ -58,22 +58,7 @@ def add_asset(request: Request, body: NewAsset, user: Admin):
     return {"id": new_id, **body.model_dump()}
 
 
-# Knowledge and agent --------------------------------------------------------
-
-@router.get("/documents")
-def documents(request: Request, user: AnyUser):
-    return {"items": db(request).select("documents", select="id,title,license,pages,status,created_at", **NEWEST)}
-
-
-@router.post("/documents")
-def add_document(user: Engineer):
-    raise not_built("Document processing")
-
-
-@router.post("/assistant/ask")
-def ask(user: AnyUser):
-    raise not_built("The assistant")
-
+# Agent ----------------------------------------------------------------------
 
 @router.get("/agent/runs")
 def agent_runs(request: Request, user: AnyUser):
