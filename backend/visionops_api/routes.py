@@ -2,8 +2,8 @@
 from fastapi import APIRouter, Request
 
 from .auth import Admin, AnyUser, Engineer
-from .errors import Problem, not_built
-from .schemas import Decision, IncidentChanges, NewAsset, NewIncident, NewRule, RecordId, RuleSwitch
+from .errors import Problem
+from .schemas import IncidentChanges, NewAsset, NewIncident, NewRule, RecordId, RuleSwitch
 
 router = APIRouter()
 NEWEST = {"order": "created_at.desc", "limit": 500}
@@ -58,41 +58,6 @@ def add_asset(request: Request, body: NewAsset, user: Admin):
     return {"id": new_id, **body.model_dump()}
 
 
-# Agent ----------------------------------------------------------------------
-
-@router.get("/agent/runs")
-def agent_runs(request: Request, user: AnyUser):
-    return {"items": db(request).select("agent_runs", select="id,goal,status,created_at", **NEWEST)}
-
-
-@router.post("/agent/runs")
-def start_agent_run(user: Engineer):
-    raise not_built("The agent")
-
-
-@router.get("/agent/runs/{run_id}")
-def agent_run(request: Request, run_id: RecordId, user: AnyUser):
-    return db(request).one(
-        "agent_runs", "run", id=f"eq.{run_id}",
-        select="id,goal,status,created_at,steps:agent_steps(step_no,tool,status)",
-        **{"steps.order": "step_no"},
-    )
-
-
-@router.get("/approvals")
-def approvals(request: Request, user: AnyUser):
-    return {"items": db(request).select("approvals", select="id,action,status,run_id,created_at,payload", **NEWEST)}
-
-
-@router.post("/approvals/{approval_id}/decision")
-def decide(request: Request, approval_id: RecordId, body: Decision, user: Engineer):
-    incident_id = db(request).call(
-        "decide_approval", p_actor=user.id, p_id=approval_id, p_decision=body.decision,
-        p_reason=body.reason, p_request_id=request.state.request_id,
-    )
-    return {"id": approval_id, "status": body.decision, "incident_id": incident_id}
-
-
 # Incidents ------------------------------------------------------------------
 
 INCIDENT = "id,title,description,severity,status,asset_id,inspection_id,assignee,created_at,assets(name)"
@@ -107,7 +72,9 @@ def incidents(request: Request, user: AnyUser):
 def incident(request: Request, incident_id: RecordId, user: AnyUser):
     return with_asset_name(db(request).one(
         "incidents", "incident", id=f"eq.{incident_id}",
-        select=f"{INCIDENT},events:incident_events(created_at,actor,event)", **{"events.order": "id"},
+        select=f"{INCIDENT},events:incident_events(created_at,actor,event),"
+               "tickets:maintenance_tickets(id,title,description,priority,approval_id,created_at)",
+        **{"events.order": "id"},
     ))
 
 

@@ -46,6 +46,10 @@ class Decision(Body):
         return self
 
 
+class NewInvestigation(Body):
+    incident_id: str = Field(pattern=r"^INC-[0-9]{4,12}$")
+
+
 class NewRule(Body):
     name: str = Field(min_length=1, max_length=120)
     trigger: Literal["anomaly_detected"]

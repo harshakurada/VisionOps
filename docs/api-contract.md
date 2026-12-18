@@ -28,11 +28,12 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /documents` | `id`, `title`, `license`, `pages`, `passages`, `status`, `error`, `created_at` |
 | `GET /conversations` | your own: `id`, `title`, `created_at` |
 | `GET /conversations/{id}` | `messages`: `role`, `content`, `model`, `created_at`, and for answers `details`, with the same fields as a reply of `POST /assistant/ask` |
-| `GET /agent/runs` | `id`, `goal`, `status`, `created_at` |
-| `GET /agent/runs/{id}` | the same, plus `steps` (`step_no`, `tool`, `status`) |
-| `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `asset_name`, `inspection_id`, `description`) |
+| `GET /agent/runs` | `id`, `goal`, `status` (`running`, `waiting_approval`, `completed`, `failed` or `cancelled`), `outcome` (`ticket_proposed`, `ticket_created`, `ticket_rejected` or `person_needed`), `incident_id`, `created_at` |
+| `GET /agent/runs/{id}` | the same, plus `report` (`findings`, `recommendations`, `safety`, `missing`, `removed`, `evidence`, `gaps`, `sources`), `steps` (`step_no`, `tool`, `status`, `input`, `output`, `chosen_by`, `why`, `latency_ms`), `approvals`, `error`, `model`, `tokens_used`, `finished_at` |
+| `GET /notifications` | `id`, `run_id`, `incident_id`, `title`, `message`, `created_at` |
+| `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `asset_name`, `incident_id`, `inspection_id`, `description`, `sources`) |
 | `GET /incidents` | `id`, `title`, `severity`, `status`, `asset_name`, `created_at` |
-| `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `assignee`, `events` (`created_at`, `actor`, `event`) |
+| `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `assignee`, `events` (`created_at`, `actor`, `event`) and `tickets` (`id`, `title`, `description`, `priority`, `approval_id`) |
 | `GET /automations` | `id`, `name`, `trigger`, `min_score`, `action`, `is_enabled` |
 | `GET /automations/{id}/runs` | `created_at`, `inspection_id`, `status` |
 | `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured metric, such as `image_auroc`, `image_precision`, `image_recall`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `latency_ms` |
@@ -51,7 +52,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /datasets/{id}/load` | nothing (admin). Copies the pipeline's records into the database. |
 | `POST /incidents` | `title`, `asset_id`, `severity`, `description` |
 | `PATCH /incidents/{id}` | `status`, `severity`, `assignee` |
-| `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason` |
+| `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason`. Returns `created_id`, the ticket or incident it created. |
 | `POST /automations` | `name`, `trigger`, `min_score`, `action`, `is_enabled` |
 | `PATCH /automations/{id}` | `is_enabled` |
 | `POST /inspections/image` | form: `file`, `asset_id`, `source` (`image` or `webcam`). Returns the saved inspection plus `heatmap` (base64 JPEG). |
@@ -63,7 +64,8 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `DELETE /documents/{id}` | nothing (admin) |
 | `POST /search` | `query`, optional `document_id` and `limit`. Returns `items`: `title`, `page`, `content`, `similarity`. Uses no language model. |
 | `POST /assistant/ask` | `question`, optional `conversation_id` and `asset_id`. Returns `answer` (plain text), `conversation_id`, `model`, `answered` (`yes`, `partly` or `no`), `statements` (`text`, `sources`), `missing`, `removed`, `notes`, `searched_for`, `machine` and `citations` (`number`, `kind`, `id`, `title`, `page`, `text`). |
-| `POST /agent/runs` | `goal`, `inspection_id` |
+| `POST /agent/runs` | `incident_id`. Returns `id` straight away. Follow it with `GET /agent/runs/{id}`. |
+| `POST /agent/runs/{id}/cancel` | nothing. Also withdraws a waiting approval. |
 
 ## Allowed values
 

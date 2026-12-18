@@ -88,27 +88,31 @@ class SampleStore:
         ]
 
         self.approvals = [
-            {"id": f"SAMPLE-APR-{i}", "action": "create_incident", "status": "pending",
-             "run_id": "SAMPLE-RUN-1", "created_at": ago(hours=i * 3),
-             "payload": {"title": title, "severity": severity, "asset_id": r["asset_id"],
-                         "asset_name": r["asset_name"], "inspection_id": r["id"],
-                         "description": "Sample proposal for previewing the approval step."}}
-            for i, (title, severity, r) in enumerate([
-                ("Check part alignment", "medium", flagged[0]),
-                ("Inspect tooling for wear", "high", flagged[1]),
-            ], 1)
+            {"id": f"SAMPLE-APR-{i}", "action": "create_maintenance_ticket", "status": "pending",
+             "run_id": f"SAMPLE-RUN-{i}", "created_at": ago(hours=i * 3),
+             "payload": {"title": f"Maintenance: {r['title']}", "severity": r["severity"], "incident_id": r["id"],
+                         "asset_id": r["asset_id"], "asset_name": r["asset_name"], "inspection_id": r["inspection_id"],
+                         "description": "Sample proposal for previewing the approval step.", "sources": []}}
+            for i, r in enumerate([self.incidents[0], self.incidents[2]], 1)
         ]
 
-        def step(number, tool, status="completed"):
-            return {"step_no": number, "tool": tool, "status": status}
+        def step(number, tool, chosen_by="rule"):
+            return {"step_no": number, "tool": tool, "status": "completed", "chosen_by": chosen_by,
+                    "why": "Sample reason", "input": {}, "output": {}, "latency_ms": None}
 
         self.agent_runs = [
-            {"id": "SAMPLE-RUN-1", "goal": "Review the latest flagged inspections", "status": "waiting_approval",
-             "created_at": ago(hours=6), "steps": [
-                 step(1, "get_inspection"), step(2, "search_manuals"),
-                 step(3, "propose_incident", "waiting_approval")]},
-            {"id": "SAMPLE-RUN-2", "goal": "List open incidents for Hall B", "status": "completed",
-             "created_at": ago(days=1), "steps": [step(1, "list_incidents")]},
+            {"id": f"SAMPLE-RUN-{i}", "goal": f"Investigate {a['payload']['incident_id']}", "status": "waiting_approval",
+             "outcome": "ticket_proposed", "incident_id": a["payload"]["incident_id"], "created_at": ago(hours=i * 3 + 1),
+             "steps": [step(1, "get_inspection_result"), step(2, "get_machine_history"),
+                       step(3, "search_maintenance_manual", "model"), step(4, "retrieve_safety_procedure", "model"),
+                       step(5, "generate_incident_report"), step(6, "request_supervisor_approval", "model"),
+                       step(7, "send_notification")]}
+            for i, a in enumerate(self.approvals, 1)
+        ]
+        self.notifications = [
+            {"id": i, "run_id": r["id"], "incident_id": r["incident_id"], "title": f"Approval needed for {r['incident_id']}",
+             "message": "Sample message for previewing the layout.", "created_at": r["created_at"]}
+            for i, r in enumerate(self.agent_runs, 1)
         ]
 
         self.automations = [
@@ -182,6 +186,9 @@ class SampleProvider:
 
     def agent_run(self, run_id):
         return self._find(self.store.agent_runs, run_id)
+
+    def notifications(self):
+        return self._read(self.store.notifications)
 
     def approvals(self):
         return self._read(self.store.approvals)
@@ -270,8 +277,14 @@ class SampleProvider:
             raise ApiError("This request was already decided.")
         approval.update(status=decision, reason=reason)
         self.store.log(f"Request {decision}", approval_id)
+        run = self._find(self.store.agent_runs, approval["run_id"])
+        run.update(status="completed", outcome="ticket_created" if decision == "approved" else "ticket_rejected")
         if decision == "approved":
-            self.create_incident(approval["payload"])
+            payload = approval["payload"]
+            self.incident(payload["incident_id"])["tickets"] = [{
+                "id": f"SAMPLE-TKT-{approval_id[-1]}", "title": payload["title"], "priority": payload["severity"],
+                "description": payload["description"], "approval_id": approval_id}]
+            self.update_incident(payload["incident_id"], {"status": "scheduled"})
         return approval
 
     def create_automation(self, payload):
@@ -291,4 +304,4 @@ class SampleProvider:
         raise NotConnected(NOT_CONNECTED)
 
     inspect_image = inspect_dataset_image = inspect_video = check_frame = load_results = _unavailable
-    upload_document = delete_document = search = ask = start_agent_run = _unavailable
+    upload_document = delete_document = search = ask = start_agent_run = cancel_agent_run = _unavailable

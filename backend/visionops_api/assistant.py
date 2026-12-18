@@ -3,10 +3,15 @@
 The language model never sees a question without its sources, and nothing it writes is shown unchecked:
 every statement must name a source it was given, and every number in it must appear in that source.
 """
+import logging
 import re
+
+from visionops_knowledge.embedder import as_text as vector_text
 
 from .errors import Problem
 from .llm import SMALL
+
+log = logging.getLogger("visionops")
 
 PASSAGES = 5
 FLOOR = 0.5  # below this similarity, a passage is not about the question
@@ -45,6 +50,21 @@ SMALL_NUMBERS = {word: str(n) for n, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve".split())}
 
 
+def passages(embedder, db, query: str, limit: int, document_id: str | None = None) -> list[dict]:
+    """The manual passages closest in meaning."""
+    try:
+        vector = embedder.question(query)
+    except Exception as error:  # its files may not have downloaded
+        log.exception("Search model failed")
+        raise Problem(503, "search_unavailable", "The search model could not be used. Try again in a minute.") from error
+    return db.call("match_chunks", p_embedding=vector_text(vector), p_limit=limit, p_document_id=document_id)
+
+
+def as_source(passage: dict) -> dict:
+    return {"kind": "manual", "id": passage["document_id"], "chunk_id": passage["id"], "title": passage["title"],
+            "page": passage["page"], "text": passage["content"]}
+
+
 def standalone(llm, question: str, history: list[dict]) -> tuple[str, int]:
     """A follow-up such as "how often?" means nothing to a search, so write it out in full first."""
     if not history:
@@ -71,11 +91,11 @@ def support(source: dict) -> set[str]:
     return digits(text) | {SMALL_NUMBERS[w] for w in re.findall(r"[a-z]+", text.lower()) if w in SMALL_NUMBERS}
 
 
-def checked(reply: dict, sources: list[dict]) -> dict:
+def supported(statements: list[dict] | None, sources: list[dict]) -> tuple[list[dict], int]:
     """Keep only the statements whose sources exist and contain every number in the statement."""
     by_number = {s["number"]: s for s in sources}
     kept, removed = [], 0
-    for statement in reply.get("statements") or []:
+    for statement in statements or []:
         text = str(statement.get("text", "")).strip()
         real = [n for n in dict.fromkeys(statement.get("sources") or []) if n in by_number]
         if not text:
@@ -84,6 +104,11 @@ def checked(reply: dict, sources: list[dict]) -> dict:
             kept.append({"text": text, "sources": real})
         else:
             removed += 1
+    return kept, removed
+
+
+def checked(reply: dict, sources: list[dict]) -> dict:
+    kept, removed = supported(reply.get("statements"), sources)
     answered = reply.get("answered") if kept else "no"
     if removed and answered == "yes":
         answered = "partly"
@@ -96,12 +121,16 @@ def clean(text: str) -> str:
     return re.sub(r"<(/?source)", r"(\1", text, flags=re.I)
 
 
+def as_given(sources: list[dict]) -> str:
+    return "\n\n".join(f"<source number={s['number']}>\n{clean(s['title'])}\n{clean(s['text'])}\n</source>"
+                       for s in sources)
+
+
 def answer(llm, question: str, sources: list[dict]) -> tuple[dict, str | None, int]:
     if not sources:  # nothing to base an answer on, so there is nothing to ask the model
         return {"answered": "no", "statements": [], "removed": 0, "missing": ""}, None, 0
-    given = "\n\n".join(f"<source number={s['number']}>\n{clean(s['title'])}\n{clean(s['text'])}\n</source>"
-                        for s in sources)
-    reply, model, tokens = llm.ask(ANSWER_RULES, f"{given}\n\nQuestion: {question}", "grounded_answer", ANSWER_SHAPE)
+    reply, model, tokens = llm.ask(ANSWER_RULES, f"{as_given(sources)}\n\nQuestion: {question}", "grounded_answer",
+                                   ANSWER_SHAPE)
     return checked(reply, sources), model, tokens
 
 

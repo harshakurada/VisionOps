@@ -1,12 +1,9 @@
 """Manuals, semantic search and the assistant. docs/knowledge.md explains the method."""
 import hashlib
-import logging
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Request, UploadFile
-
-from visionops_knowledge.embedder import as_text
 
 from . import assistant, machine_records
 from .auth import Admin, AnyUser, Engineer
@@ -14,7 +11,6 @@ from .errors import Problem
 from .routes import NEWEST, db
 from .schemas import Question, RecordId, Search
 
-log = logging.getLogger("visionops")
 router = APIRouter()
 MAX_PDF_BYTES = 30 * 1024 * 1024
 Text = Annotated[str, Form(min_length=1, max_length=200, pattern=r"\S")]
@@ -57,19 +53,11 @@ def delete_document(request: Request, document_id: RecordId, user: Admin):
     return {"id": document_id}
 
 
-def matches(request: Request, query: str, limit: int, document_id: str | None = None) -> list[dict]:
-    try:
-        vector = request.app.state.embedder.question(query)
-    except Exception as error:  # its files may not have downloaded
-        log.exception("Search model failed, request %s", request.state.request_id)
-        raise Problem(503, "search_unavailable", "The search model could not be used. Try again in a minute.") from error
-    return db(request).call("match_chunks", p_embedding=as_text(vector), p_limit=limit, p_document_id=document_id)
-
-
 @router.post("/search")
 def search(request: Request, body: Search, user: AnyUser):
     """Passages only. No language model is used."""
-    return {"items": matches(request, body.query, body.limit, body.document_id)}
+    return {"items": assistant.passages(request.app.state.embedder, db(request), body.query, body.limit,
+                                        body.document_id)}
 
 
 @router.get("/conversations")
@@ -99,9 +87,8 @@ def ask(request: Request, body: Question, user: AnyUser):
     history = own_messages(request, body.conversation_id, user) if body.conversation_id else []
     question, rewriting = assistant.standalone(llm, body.question, history)
     records, asset, notes = machine_records.find(db(request), question, body.asset_id)
-    found = [m for m in matches(request, question, assistant.PASSAGES) if m["similarity"] >= assistant.FLOOR]
-    manuals = [{"kind": "manual", "id": m["document_id"], "chunk_id": m["id"], "title": m["title"], "page": m["page"],
-                "text": m["content"]} for m in found]
+    found = assistant.passages(request.app.state.embedder, db(request), question, assistant.PASSAGES)
+    manuals = [assistant.as_source(m) for m in found if m["similarity"] >= assistant.FLOOR]
     sources = [{"number": i, **s} for i, s in enumerate(records + manuals, 1)]
     result, model, tokens = assistant.answer(llm, question, sources)
     cited = {n for s in result["statements"] for n in s["sources"]}

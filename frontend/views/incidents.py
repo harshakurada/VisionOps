@@ -46,7 +46,7 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
         new_incident()
 
 if not incidents:
-    empty_state("No incidents yet", "Create one, or approve an agent proposal.", ":material/build:")
+    empty_state("No incidents yet", "Create one, or let a video inspection create it.", ":material/build:")
     st.stop()
 shown = [
     r for r in incidents
@@ -72,6 +72,9 @@ with left.container(border=True):
         status_badge(incident["status"])
     st.text(incident.get("description") or "No description.")
     st.caption(f"Machine: {incident.get('asset_name', '-')}. Inspection: {incident.get('inspection_id') or 'none'}.")
+    if incident["status"] != "resolved" and not incident.get("tickets") and st.button(
+            "Investigate with the agent", icon=":material/smart_toy:", disabled=not provider.live):
+        act(lambda: provider.start_agent_run(incident_id), "Started. Follow it in the Agent Control Center.")
     with st.form(f"edit_{incident_id}", border=False):
         status = st.selectbox("Status", INCIDENT_STATUSES, INCIDENT_STATUSES.index(incident["status"]),
                               format_func=label, key=f"status_{incident_id}")
@@ -83,6 +86,13 @@ with left.container(border=True):
             act(lambda: provider.update_incident(incident_id, {
                 "status": status, "severity": severity, "assignee": assignee.strip() or None,
             }), "Incident updated.")
+for ticket in incident.get("tickets") or []:
+    with right.container(border=True):
+        section(f"Maintenance ticket {ticket['id']}")
+        severity_badge(ticket["priority"])
+        st.text(ticket["title"])
+        st.text(ticket["description"])
+        st.caption(f"Approved in {ticket['approval_id']}. Track the work with the incident's status.")
 with right.container(border=True):
     section("History")
     for event in reversed(incident.get("events", [])):

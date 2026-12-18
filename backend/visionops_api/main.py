@@ -7,6 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from .agent import AgentWorker
+from .agent_routes import router as agent_router
 from .dataset_routes import router as dataset_router
 from .document_worker import DocumentWorker
 from .errors import Problem
@@ -35,6 +37,7 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.state.videos, app.state.worker = videos, VideoWorker(db, files, inspector)
     app.state.embedder, app.state.llm = embedder, llm
     app.state.documents = DocumentWorker(db, embedder)
+    app.state.agent = AgentWorker(db, embedder, llm)
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
@@ -67,4 +70,5 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.include_router(inspection_router, prefix="/api/v1")
     app.include_router(dataset_router, prefix="/api/v1")
     app.include_router(knowledge_router, prefix="/api/v1")
+    app.include_router(agent_router, prefix="/api/v1")
     return app

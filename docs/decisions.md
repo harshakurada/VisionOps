@@ -102,3 +102,12 @@ Asking a language model to cite its sources is not enough, because it can cite w
 
 ## 32. PDFs are not kept (2026-12-18)
 Only the text is needed for searching, and Supabase's free plan has 1 GB for files. If the way of splitting changes, manuals have to be added again.
+
+## 33. The agent works on one incident (2026-12-18)
+Free-text goals were in the first design. An incident is a clearer start: it names a machine and often an inspection, so the first steps and the checks are the same every time. See [agent.md](agent.md).
+
+## 34. Rules for what must happen, the model for what needs judgement (2026-12-18)
+Reading the inspection and the history is always right, so code does it. The model chooses the searches, when to stop, and whether a ticket fits. This is easier to trust and uses fewer of the free language model calls. Decision 4, no LangGraph, still holds.
+
+## 35. A ticket is approved work on an incident (2026-12-18)
+It has no status of its own. The incident's status already says whether work is scheduled, in progress or done, and two statuses could disagree.

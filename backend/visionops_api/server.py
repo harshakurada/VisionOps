@@ -55,6 +55,7 @@ def start(supabase_url: str, secret_key: str, groq_key: str = "") -> str:
     app = build(supabase_url, secret_key, groq_key)
     app.state.worker.clean_up()
     app.state.documents.clean_up()
+    app.state.agent.clean_up()
     server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
     listener = socket.create_server(("127.0.0.1", 0))  # 0 picks any free port
     Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True, name="visionops-api").start()
