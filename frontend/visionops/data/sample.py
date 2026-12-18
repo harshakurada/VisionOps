@@ -174,6 +174,9 @@ class SampleProvider:
     def documents(self):
         return self._read(self.store.documents)
 
+    def conversations(self):
+        return self._read([])  # only real answers are kept
+
     def agent_runs(self):
         return self._read(self.store.agent_runs)
 
@@ -288,4 +291,4 @@ class SampleProvider:
         raise NotConnected(NOT_CONNECTED)
 
     inspect_image = inspect_dataset_image = inspect_video = check_frame = load_results = _unavailable
-    upload_document = ask = start_agent_run = _unavailable
+    upload_document = delete_document = search = ask = start_agent_run = _unavailable

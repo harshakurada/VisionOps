@@ -36,8 +36,8 @@ class Release:
         if not path.is_file():
             with self._lock:
                 if not path.is_file():  # another request may have fetched it meanwhile
-                    self._folder.mkdir(parents=True, exist_ok=True)
-                    part = path.with_name(f"{name}.part")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    part = path.with_name(f"{path.name}.part")
                     try:
                         download(self._url + name, part, self._files[name])
                     except (httpx.HTTPError, ValueError) as error:

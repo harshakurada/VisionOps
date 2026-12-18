@@ -90,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pytest -q -rs tests/test_vision.py 2>&1 | tee out.txt
-          echo "::notice::Vision tests: $(tail -1 out.txt)"
+          pytest -q -rs tests/test_vision.py tests/test_knowledge.py 2>&1 | tee out.txt
+          echo "::notice::Vision and knowledge tests: $(tail -1 out.txt)"
       - if: failure()
         run: python -c "$SHOW_FAILURE"

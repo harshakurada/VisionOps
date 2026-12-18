@@ -1,5 +1,6 @@
 """What the API accepts."""
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import Path
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -55,3 +56,15 @@ class NewRule(Body):
 
 class RuleSwitch(Body):
     is_enabled: bool
+
+
+class Search(Body):
+    query: str = Field(min_length=2, max_length=1000)
+    document_id: str | None = Field(None, pattern=r"^DOC-[0-9]{4,12}$")
+    limit: int = Field(5, ge=1, le=20)
+
+
+class Question(Body):
+    question: str = Field(min_length=2, max_length=2000)
+    conversation_id: UUID | None = None
+    asset_id: str | None = Field(None, pattern=r"^AST-[0-9]{4,12}$")

@@ -1,6 +1,7 @@
 """Runs the API against a real Postgres and PostgREST. GitHub Actions provides both."""
 import io
 import os
+import re
 import subprocess
 import sys
 import time
@@ -8,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import numpy as np
 import pytest
 
 jwt = pytest.importorskip("jwt")
@@ -17,8 +19,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
+sys.path.insert(0, str(Path(__file__).parent))
+from pdfs import make_pdf  # noqa: E402
 from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
+from visionops_api.errors import Problem  # noqa: E402
 from visionops_api.files import FileStore  # noqa: E402
 from visionops_api.main import create_app  # noqa: E402
 from visionops_data.images import render  # noqa: E402
@@ -80,7 +85,7 @@ def client(research, tmp_path_factory):
     db = Database(os.environ["POSTGREST_URL"], "test-key")
     return TestClient(create_app(
         db, TokenVerifier(URL, keys), research, FileStore(URL, "secret", httpx.MockTransport(storage)),
-        stand_in_model, replay_library(tmp_path_factory.mktemp("videos"))))
+        stand_in_model, replay_library(tmp_path_factory.mktemp("videos")), WordEmbedder(), StandInLlm()))
 
 
 def replay_library(folder):
@@ -104,6 +109,41 @@ def stand_in_model(content, weights_path, picture=None):
     return {"score": 0.8 if white else 0.1, "threshold": 0.5, "is_anomaly": white, "latency_ms": 12,
             "heatmap": photo((8, 8), "JPEG"),
             "details": {"distance": 3.0, "distance_threshold": 2.0, "regions": []}}
+
+
+class WordEmbedder:
+    """Texts that share these words are similar. The real model is tested in test_knowledge.py."""
+    WORDS = ["grease", "conveyor", "bearing", "boiler"]
+
+    def passages(self, texts):
+        if any("unreadable" in t for t in texts):
+            raise RuntimeError("no model")
+        vectors = np.full((len(texts), 384), 1e-3)
+        for vector, text in zip(vectors, texts):
+            for place, word in enumerate(self.WORDS):
+                vector[place] += text.lower().count(word)
+        return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+    def question(self, text):
+        return self.passages([text])[0]
+
+
+class StandInLlm:
+    """Quotes the first sentence of every source it is given, so the tests can see what reached it."""
+
+    def __init__(self):
+        self.asked, self.down = [], False
+
+    def ask(self, system, user, name, schema, **options):
+        self.asked.append((name, user))
+        if self.down:
+            raise Problem(503, "llm_limit", "The free limit is used up.")
+        if name == "rewritten_question":
+            return {"question": "How often should grease be added to the conveyor bearing?"}, "small", 5
+        found = re.findall(r"<source number=(\d+)>\n.*\n(.*)", user)
+        said = [{"text": text, "sources": [int(n)]} for n, text in found]
+        return {"answered": "yes", "statements": said + [{"text": "Torque to 999 Nm.", "sources": [1]}],
+                "missing": ""}, "large", 10
 
 
 def photo(size=(100, 80), kind="PNG", **options) -> bytes:
@@ -254,7 +294,6 @@ def test_reads_match_the_contract(call):
     assert {"id", "asset_name", "score", "threshold", "is_anomaly", "heatmap_url"} <= row.keys()
     assert [s["step_no"] for s in call("operator", "GET", "/agent/runs/RUN-9001")["steps"]] == [1, 2]
     assert call("operator", "GET", "/experiments")["items"][0]["image_auroc"] == 0.5
-    assert call("operator", "GET", "/documents") == {"items": []}
     assert call("operator", "GET", "/agent/runs")["items"][0]["id"] == "RUN-9001"
 
 
@@ -270,8 +309,7 @@ def test_dashboard_matches_the_records(call):
 
 
 def test_unbuilt_features_say_so(call):
-    for path in ("/documents", "/assistant/ask", "/agent/runs"):
-        assert call("admin", "POST", path, 503)["code"] == "not_available"
+    assert call("admin", "POST", "/agent/runs", 503)["code"] == "not_available"
 
 
 def result(category, weights, method="PatchCore"):
@@ -501,3 +539,124 @@ def test_the_database_protects_itself():
     unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "
                        "and relkind = 'r' and not relrowsecurity")
     assert unprotected.returncode == 0 and "OPEN:" not in unprotected.stdout
+
+
+# Manuals and the assistant ---------------------------------------------------
+
+MANUAL = [["This manual covers the conveyor line and the people who look after it."],
+          ["Grease the conveyor bearing every 2,000 hours with 12 g.", "Isolate the supply before opening the guard."]]
+
+
+def send_pdf(call, who="engineer", status=202, content=None, title="Conveyor manual"):
+    return call(who, "POST", "/documents", status, data={"title": title, "license": "Made for this test"},
+                files={"file": ("m.pdf", make_pdf(MANUAL) if content is None else content, "application/pdf")})
+
+
+def test_manual_life(client, call):
+    assert call("operator", "GET", "/documents") == {"items": []}
+    assert call("operator", "POST", "/search", json={"query": "grease"}) == {"items": []}
+    send_pdf(call, "operator", 403)
+    assert "not a PDF" in send_pdf(call, status=422, content=b"x")["message"]
+    made = send_pdf(call)
+    assert made["status"] == "processing" and made["pages"] == 2
+    client.app.state.documents.wait()
+    row = call("operator", "GET", "/documents")["items"][0]
+    assert (row["id"], row["status"], row["passages"], row["error"]) == (made["id"], "ready", 2, None)
+    assert "already added" in send_pdf(call, status=409)["message"]
+
+    best = call("operator", "POST", "/search", json={"query": "when to grease the conveyor bearing"})["items"][0]
+    assert best["page"] == 2 and best["title"] == "Conveyor manual" and 0 < best["similarity"] <= 1
+    assert len(call("operator", "POST", "/search", json={"query": "conveyor", "limit": 1})["items"]) == 1
+    assert call("operator", "POST", "/search", json={"query": "grease", "document_id": "DOC-9999"}) == {"items": []}
+
+    other = send_pdf(call, content=make_pdf([["A second manual about the boiler, with enough text to be read. " * 2]]))
+    client.app.state.documents.wait()
+    call("engineer", "DELETE", f"/documents/{other['id']}", 403)
+    call("admin", "DELETE", f"/documents/{other['id']}")
+    call("admin", "DELETE", f"/documents/{other['id']}", 404)
+    assert psql(f"select 1 from document_chunks where document_id = '{other['id']}'").stdout.count("0 rows") == 1
+    actions = [a["action"] for a in call("admin", "GET", "/audit-logs")["items"]]
+    assert "Document added" in actions and "Document deleted" in actions
+
+
+def test_a_manual_that_fails_can_be_added_again(client, call):
+    broken = make_pdf([["This unreadable manual makes the search model fail, which must be shown to the user."] * 2])
+    for _ in range(2):  # a failed copy does not block the next try
+        made = send_pdf(call, content=broken)
+        client.app.state.documents.wait()
+        row = next(d for d in call("operator", "GET", "/documents")["items"] if d["id"] == made["id"])
+        assert row["status"] == "failed" and "Add the file again" in row["error"]
+        assert "0 rows" in psql(f"select 1 from document_chunks where document_id = '{made['id']}'").stdout
+
+
+def ask(call, question, who="operator", status=200, **more):
+    return call(who, "POST", "/assistant/ask", status, json={"question": question, **more})
+
+
+def test_answers_come_with_their_sources(client, call):
+    reply = ask(call, "How often is grease needed for the conveyor bearing?")
+    manual = next(c for c in reply["citations"] if c["page"] == 2)
+    assert manual["title"] == "Conveyor manual" and "2,000 hours" in manual["text"]
+    assert f"[{manual['number']}]" in reply["answer"] and reply["model"] == "large"
+    assert "999" not in reply["answer"] and reply["removed"] == 1 and reply["answered"] == "partly"
+    saved = psql(f"select cited_chunk_ids from messages where conversation_id = '{reply['conversation_id']}' "
+                 "and role = 'assistant'").stdout
+    assert str(manual["chunk_id"]) in saved
+
+
+def test_follow_up_questions_are_written_out(client, call):
+    first = ask(call, "Tell me about the conveyor bearing")
+    second = ask(call, "How often?", conversation_id=first["conversation_id"])
+    assert second["conversation_id"] == first["conversation_id"]
+    assert second["searched_for"].startswith("How often should grease")
+    asked = client.app.state.llm.asked[-2]
+    assert asked[0] == "rewritten_question" and "Tell me about the conveyor bearing" in asked[1]
+    messages = call("operator", "GET", f"/conversations/{first['conversation_id']}")["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"] * 2
+    assert messages[2]["content"] == "How often?" and messages[3]["details"]["citations"]
+    assert call("operator", "GET", "/conversations")["items"][0]["title"]
+    # Nobody else can read or continue it, not even an admin
+    assert call("admin", "GET", "/conversations")["items"] == []
+    call("admin", "GET", f"/conversations/{first['conversation_id']}", 404)
+    ask(call, "And then?", "admin", 404, conversation_id=first["conversation_id"])
+
+
+def test_questions_about_a_machine(call):
+    reply = ask(call, "Why was INS-9001 flagged?")
+    assert reply["machine"] == {"id": "AST-9001", "name": "Test machine"}
+    inspection = next(c for c in reply["citations"] if c["kind"] == "inspection")
+    assert "flagged as an anomaly" in inspection["text"] and "does not know the cause" in inspection["text"]
+    by_name = ask(call, "What was the maintenance history of the test machine?")
+    assert by_name["machine"]["id"] == "AST-9001" and any(c["kind"] == "incident" for c in by_name["citations"])
+    chosen = ask(call, "What was the previous maintenance history?", asset_id="AST-9001")
+    assert chosen["machine"]["id"] == "AST-9001"
+
+
+def test_an_unknown_machine_is_said_to_be_unknown(call):
+    reply = ask(call, "Why was Machine M-102 flagged?", asset_id="AST-9001")
+    assert reply["machine"] is None and reply["notes"] == ["No machine called M-102 is registered here."]
+    assert all(c["kind"] == "manual" for c in reply["citations"])
+    assert "no record called INS-8888" in ask(call, "Show INS-8888")["notes"][0]
+
+
+def test_questions_without_an_answer(client, call):
+    model = client.app.state.llm
+    before = len(model.asked)
+    reply = ask(call, "Zebra quilt marmalade?")
+    assert reply["answered"] == "no" and reply["statements"] == [] and len(model.asked) == before
+    assert reply["answer"].startswith("The manuals and records here do not answer this.")
+
+
+def test_assistant_problems(client, call, monkeypatch):
+    monkeypatch.setattr(client.app.state.llm, "down", True)
+    assert ask(call, "How is the conveyor bearing kept?", status=503)["code"] == "llm_limit"
+    monkeypatch.setattr(client.app.state, "llm", None)
+    assert "GROQ_API_KEY" in ask(call, "How is the conveyor bearing kept?", status=503)["message"]
+    ask(call, "x", status=422)
+
+
+def test_a_restart_marks_unfinished_manuals(client, call):
+    psql("insert into documents (id, title, license) values ('DOC-9001', 'Half', 'x')")
+    client.app.state.documents.clean_up()
+    row = next(d for d in call("operator", "GET", "/documents")["items"] if d["id"] == "DOC-9001")
+    assert row["status"] == "failed" and "restarted" in row["error"]

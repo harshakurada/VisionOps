@@ -8,14 +8,17 @@ from threading import Lock, Thread
 import uvicorn
 
 from visionops_data.store import Release, ResearchFiles, VideoLibrary
+from visionops_knowledge.embedder import Embedder
 
 from .auth import TokenVerifier
 from .db import Database
 from .files import FileStore
+from .llm import Groq
 from .main import create_app
 
 MANIFEST = Path(__file__).parents[1] / "release.json"
 VIDEOS = MANIFEST.with_name("videos.json")
+MODELS = MANIFEST.with_name("models.json")
 
 
 class LazyInspector:
@@ -36,20 +39,22 @@ class LazyInspector:
             return self._inspector.inspect(content, weights_path, picture)
 
 
-def build(supabase_url: str, secret_key: str):
+def build(supabase_url: str, secret_key: str, groq_key: str = ""):
     # Spaces and line breaks are easily picked up while pasting
-    supabase_url, secret_key = supabase_url.strip().rstrip("/"), secret_key.strip()
+    supabase_url, secret_key, groq_key = supabase_url.strip().rstrip("/"), secret_key.strip(), groq_key.strip()
     folder = Path(tempfile.gettempdir()) / "visionops-files"
     release = Release(MANIFEST, folder)
     return create_app(
         Database(f"{supabase_url}/rest/v1", secret_key), TokenVerifier(supabase_url), ResearchFiles(release),
-        FileStore(supabase_url, secret_key), LazyInspector(release), VideoLibrary(Release(VIDEOS, folder / "videos")))
+        FileStore(supabase_url, secret_key), LazyInspector(release), VideoLibrary(Release(VIDEOS, folder / "videos")),
+        Embedder(Release(MODELS, folder / "embedder")), Groq(groq_key) if groq_key else None)
 
 
-def start(supabase_url: str, secret_key: str) -> str:
+def start(supabase_url: str, secret_key: str, groq_key: str = "") -> str:
     """Starts the API in the background and returns its address."""
-    app = build(supabase_url, secret_key)
+    app = build(supabase_url, secret_key, groq_key)
     app.state.worker.clean_up()
+    app.state.documents.clean_up()
     server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
     listener = socket.create_server(("127.0.0.1", 0))  # 0 picks any free port
     Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True, name="visionops-api").start()

@@ -25,8 +25,10 @@ from PIL import Image  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "frontend"))
+sys.path.insert(0, str(ROOT / "tests"))
+from pdfs import make_pdf  # noqa: E402
 from visionops.data.api import ApiProvider  # noqa: E402
-from visionops.data.provider import own_backend  # noqa: E402
+from visionops.data.provider import ApiError, own_backend  # noqa: E402
 
 KEY = ec.generate_private_key(ec.SECP256R1())
 SECRET = "sb_secret_test"
@@ -84,6 +86,7 @@ def site():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ.update(SUPABASE_URL=f"http://127.0.0.1:{server.server_port}", SUPABASE_SECRET_KEY=SECRET,
                       SUPABASE_PUBLISHABLE_KEY="sb_publishable_test")
+    os.environ.pop("GROQ_API_KEY", None)
     app = AppTest.from_file(str(ROOT / "frontend/app.py"), default_timeout=300).run()
     app.text_input[0].input("a@b.test")
     app.text_input[1].input("pw")
@@ -95,7 +98,7 @@ def site():
 
 @pytest.fixture(scope="module")
 def api(site):
-    address = own_backend(os.environ["SUPABASE_URL"], SECRET)
+    address = own_backend(os.environ["SUPABASE_URL"], SECRET, "")
     assert sum(t.name == "visionops-api" for t in threading.enumerate()) == 1  # every visitor shares one
     assert httpx.get(f"{address}/health").json() == {"status": "ok", "database": "ready"}
     print(f"\nMemory before any inspection: {memory_gb('VmRSS'):.2f} GB")
@@ -168,6 +171,27 @@ def test_replay_video_from_start_to_incident(api):
     assert "heatmap" in api.check_frame(api.frame_picture(made["id"], flagged["timestamp_ms"]), "AST-9001")
     print(f"\nTiming: {len(frames)} video frames in {row['details']['processing_ms'] / 1000:.1f} s, model "
           f"{row['latency_ms']} ms each, {right} right; one camera frame {time.perf_counter() - started:.2f} s")
+
+
+def test_manual_from_upload_to_search(site, api):
+    pages = [[f"Page {i} of the long manual. Check the parts of station {i} and write down what you find. " * 2] * 12
+             for i in range(60)]
+    pages[40][5] = "Lubricate the motor bearings after two thousand hours of running, with the motor stopped."
+    made = api.upload_document("m.pdf", make_pdf(pages), "Long manual", "Made for this test")
+    started, deadline = time.perf_counter(), time.monotonic() + 240
+    while (row := next(d for d in api.documents() if d["id"] == made["id"]))["status"] == "processing":
+        assert time.monotonic() < deadline, "The manual took too long"
+        time.sleep(0.5)
+    assert row["status"] == "ready", row["error"]
+    took = time.perf_counter() - started
+    started = time.perf_counter()
+    assert api.search("How often does it need grease?")[0]["page"] == 41
+    print(f"\nTiming: {row['passages']} passages in {took:.1f} s, one search {time.perf_counter() - started:.2f} s")
+    with pytest.raises(ApiError, match="Groq key"):
+        api.ask("How often does it need grease?")
+    for view in ("knowledge", "assistant"):
+        site.switch_page(f"views/{view}.py").run()
+        assert not site.exception and not site.error, view
 
 
 def test_largest_photo_fits_in_memory(api):  # must stay last, to include the video

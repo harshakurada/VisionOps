@@ -7,6 +7,7 @@ IMAGE_TYPES = ["png", "jpg", "jpeg", "bmp", "webp"]
 VIDEO_TYPES = ["mp4", "mov", "webm"]
 MAX_IMAGE_MB = 10
 MAX_UPLOAD_MB = 50  # Supabase free-plan limit; also set in .streamlit/config.toml
+MAX_PDF_MB = 30
 MAX_VIDEO_SECONDS = 60
 
 # Product categories in the research datasets. A model exists only for these.
