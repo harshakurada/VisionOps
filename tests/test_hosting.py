@@ -191,7 +191,9 @@ def test_manual_from_upload_to_search(site, api):
         api.ask("How often does it need grease?")
     for view in ("knowledge", "assistant", "agents", "incidents"):
         site.switch_page(f"views/{view}.py").run()
-        assert not site.exception and not site.error, view
+        # The half-finished run from test_backend.py rightly says that the app restarted
+        wrong = [e.value for e in site.error if "restarted" not in e.value]
+        assert not site.exception and not wrong, (view, wrong)
 
 
 def test_largest_photo_fits_in_memory(api):  # must stay last, to include the video
