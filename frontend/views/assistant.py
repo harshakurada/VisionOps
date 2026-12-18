@@ -1,31 +1,15 @@
 """AI Assistant: answers from uploaded manuals and machine records, with their sources."""
-import re
-
 import streamlit as st
 
-from visionops.components import empty_state, load, needs_backend, page_header
+from visionops.components import empty_state, load, needs_backend, page_header, plain, show_source
 from visionops.data import ApiError, get_provider
 
 EXAMPLES = ["Why was this machine flagged?", "What safety precautions are required before maintenance?",
             "What was the previous maintenance history?"]
-ICONS = {"manual": ":material/description:", "machine": ":material/precision_manufacturing:",
-         "inspection": ":material/center_focus_strong:", "incident": ":material/build:"}
 
 provider = get_provider()
 page_header("AI Assistant", "Ask about maintenance, or about a machine's inspections and incidents. Every statement "
                             "shows the source it came from.")
-
-
-def plain(text: str) -> str:
-    """Show text from a model or a manual as it is, never as formatting, links or pictures."""
-    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~$:&])", r"\\\1", text).replace("\n", "  \n")
-
-
-def show_source(source: dict) -> None:
-    page = f", page {source['page']}" if source.get("page") else ""
-    with st.expander(f"[{source['number']}] {plain(source['title'])}{page}",
-                     icon=ICONS.get(source["kind"], ":material/description:")):
-        st.text(source["text"])
 
 
 def show_answer(message: dict) -> None:

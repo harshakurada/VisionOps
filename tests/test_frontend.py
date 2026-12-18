@@ -89,14 +89,16 @@ def test_sample_records_are_labelled():
         assert all(r["id"].startswith("SAMPLE-") for r in rows)
 
 
-def test_approving_creates_an_incident():
+def test_approving_creates_a_ticket():
     app = open_view("agents")
-    before = len(app.session_state["sample_store"].incidents)
+    assert not app.session_state["sample_store"].incidents[0].get("tickets")
     button(app, "Approve").click().run()
     assert not app.exception
     store = app.session_state["sample_store"]
-    assert len(store.incidents) == before + 1
-    assert store.approvals[0]["status"] == "approved"
+    assert store.incidents[0]["tickets"] and store.incidents[0]["status"] == "scheduled"
+    assert store.approvals[0]["status"] == "approved" and store.agent_runs[0]["outcome"] == "ticket_created"
+    app.switch_page("views/incidents.py").run()
+    assert not app.exception and any("Maintenance ticket" in h.value for h in app.subheader)
 
 
 def test_rejecting_needs_a_reason():
@@ -334,6 +336,30 @@ def inspection_reply(request: httpx.Request) -> httpx.Response:
             {"role": "assistant", "content": "x", "model": "m", "details": ANSWER}]})
     if path == "assistant/ask":
         return httpx.Response(200, json={**ANSWER, "conversation_id": "c1", "model": "m", "answer": "x"})
+    if path == "agent/runs" and request.method == "POST":
+        STARTED.append(request.content)
+        return httpx.Response(202, json={"id": "RUN-0001", "status": "running"})
+    if path == "agent/runs/RUN-0001/cancel":
+        STARTED.append(b"cancelled")
+        return httpx.Response(200, json={"id": "RUN-0001", "status": "cancelled"})
+    if path == "agent/runs":
+        return httpx.Response(200, json={"items": [RUN]})
+    if path == "agent/runs/RUN-0001":
+        return httpx.Response(200, json=RUN)
+    if path == "approvals":
+        return httpx.Response(200, json={"items": [{
+            "id": "APR-0001", "action": "create_maintenance_ticket", "status": "pending", "run_id": "RUN-0001",
+            "created_at": RUN["created_at"], "payload": {
+                "title": "Maintenance: Crack", "severity": "high", "incident_id": "INC-0001", "asset_name": "Line 1",
+                "description": "Work:\n1. Use 12 g.", "sources": ANSWER["citations"]}}]})
+    if path == "notifications":
+        return httpx.Response(200, json={"items": [{"id": 1, "run_id": "RUN-0001", "incident_id": "INC-0001",
+                                                    "title": "Approval needed", "message": "Line 1: decide.",
+                                                    "created_at": RUN["created_at"]}]})
+    if path in ("incidents", "incidents/INC-0001"):
+        row = {"id": "INC-0001", "title": "Crack", "severity": "high", "status": "open", "asset_name": "Line 1",
+               "created_at": RUN["created_at"], "events": [], "tickets": []}
+        return httpx.Response(200, json=row if path.endswith("1") else {"items": [row]})
     if path == "assets":
         return httpx.Response(200, json={"items": [{"id": "AST-0001", "name": "Line 1", "category": "bottle"}]})
     return dataset_reply(request)
@@ -464,3 +490,57 @@ def test_opening_an_earlier_conversation(monkeypatch):
     next(s for s in app.selectbox if s.label == "Earlier conversations").select_index(0).run()
     assert not app.exception and not app.error
     assert len(app.chat_message) == 2 and app.session_state["conversation_id"] == "c0"
+
+
+def run_step(number: int, tool: str, status: str, chosen_by: str, output: dict) -> dict:
+    return {"step_no": number, "tool": tool, "status": status, "chosen_by": chosen_by, "why": "![x](http://x)",
+            "input": {"query": "grease"}, "output": output, "latency_ms": 1200}
+
+
+RUN = {
+    "id": "RUN-0001", "goal": "Investigate INC-0001", "status": "waiting_approval", "outcome": "ticket_proposed",
+    "incident_id": "INC-0001", "created_at": "2026-01-01T00:00:00+00:00", "error": None, "model": "m",
+    "tokens_used": 5000, "approvals": [{"id": "APR-0001", "status": "pending", "reason": None}],
+    "report": {"findings": [{"text": "It was flagged.", "sources": [2]}], "safety": [],
+               "recommendations": [{"text": "Use 12 g. ![x](http://x)", "sources": [2]}], "missing": "the cause",
+               "removed": 1, "evidence": "partial", "gaps": ["No safety procedure was found."],
+               "sources": ANSWER["citations"]},
+    "steps": [run_step(1, "get_inspection_result", "completed", "rule", {"sources": [], "note": "Nothing found."}),
+              run_step(2, "create_maintenance_ticket", "blocked", "model", {"error": "Not allowed."})]}
+
+
+def test_following_an_investigation(monkeypatch):
+    app = live_view(monkeypatch, "agents")
+    shown = " ".join(m.value for m in app.markdown)
+    assert "Use 12 g" in shown and ":gray-badge[2]" in shown and "waits for a decision" in shown
+    assert "![x](" not in shown  # text from the model can never load a picture or a link
+    steps = [e.label for e in [*app.expander, *app.status]]
+    assert any("Fixed step" in s for s in steps) and any("Chosen by the model" in s and "Blocked" in s for s in steps)
+    assert any("Not allowed" in e.value for e in app.error)
+    assert any("No safety procedure" in i.value and "the cause" in i.value for i in app.info)
+    assert any("were removed" in c.value for c in app.caption)
+    assert "Line 1: decide." in [t.value for t in app.text]
+
+
+def test_starting_and_cancelling_an_investigation(monkeypatch):
+    STARTED.clear()
+    app = live_view(monkeypatch, "agents")
+    button(app, "Start investigation").click().run()
+    button(app, "Cancel this run").click().run()
+    assert not app.exception
+    assert json.loads(STARTED[0]) == {"incident_id": "INC-0001"} and STARTED[1] == b"cancelled"
+
+
+def test_starting_from_an_incident(monkeypatch):
+    STARTED.clear()
+    app = live_view(monkeypatch, "incidents")
+    button(app, "Investigate with the agent").click().run()
+    assert not app.exception and json.loads(STARTED[0]) == {"incident_id": "INC-0001"}
+
+
+def test_a_running_investigation(monkeypatch):
+    monkeypatch.setitem(RUN, "status", "running")
+    monkeypatch.setitem(RUN, "report", None)
+    monkeypatch.setitem(RUN, "outcome", None)
+    app = live_view(monkeypatch, "agents")
+    assert any("Working" in c.value for c in app.caption)

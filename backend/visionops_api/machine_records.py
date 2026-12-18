@@ -97,17 +97,23 @@ def find(db, question: str, asset_id: str | None) -> tuple[list[dict], dict | No
     if not asset:
         return [], None, notes
 
+    summary, flagged, reported = history(db, asset)
+    inspections += [r for r in flagged if r["id"] not in {i["id"] for i in inspections}]
+    incidents += [r for r in reported if r["id"] not in {i["id"] for i in incidents}]
+    return ([summary, *(describe_inspection(with_asset_name(r)) for r in inspections[:4]),
+             *(describe_incident(with_asset_name(r)) for r in incidents[:4])], asset, notes)
+
+
+def history(db, asset: dict) -> tuple[dict, list[dict], list[dict]]:
+    """A summary of one machine as a source, its newest flagged inspections and its newest incidents."""
     mine, newest = {"asset_id": f"eq.{asset['id']}"}, {"order": "created_at.desc"}
     total = db.page("inspections", select="id", limit=1, **mine)["total"]
     flagged = db.page("inspections", select=INSPECTION, limit=3, is_anomaly="is.true", **mine, **newest)
     reported = db.page("incidents", select=INCIDENT, limit=4, **mine, **newest)
-    inspections += [r for r in flagged["items"] if r["id"] not in {i["id"] for i in inspections}]
-    incidents += [r for r in reported["items"] if r["id"] not in {i["id"] for i in incidents}]
     text = (f"{asset['name']} ({asset['id']}) makes: {asset['category'].replace('_', ' ')}. "
             f"Location: {asset['location'] or 'not given'}. It has {total} saved inspections, and "
             f"{flagged['total']} of them were flagged. It has {reported['total']} recorded incidents.")
     if not reported["total"]:
         text += " No maintenance history is recorded for it."
     summary = {"kind": "machine", "id": asset["id"], "title": f"Machine {asset['name']}", "page": None, "text": text}
-    return ([summary, *(describe_inspection(with_asset_name(r)) for r in inspections[:4]),
-             *(describe_incident(with_asset_name(r)) for r in incidents[:4])], asset, notes)
+    return summary, flagged["items"], reported["items"]

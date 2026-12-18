@@ -189,7 +189,7 @@ def test_manual_from_upload_to_search(site, api):
     print(f"\nTiming: {row['passages']} passages in {took:.1f} s, one search {time.perf_counter() - started:.2f} s")
     with pytest.raises(ApiError, match="Groq key"):
         api.ask("How often does it need grease?")
-    for view in ("knowledge", "assistant"):
+    for view in ("knowledge", "assistant", "agents", "incidents"):
         site.switch_page(f"views/{view}.py").run()
         assert not site.exception and not site.error, view
 

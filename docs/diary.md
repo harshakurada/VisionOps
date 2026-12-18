@@ -47,3 +47,9 @@
 - The tests caught two mistakes: a page with one short instruction was dropped, and the newest version of a library had removed functions we used.
 - The Llama models we had planned on Groq were shut down in August 2026, so the assistant uses gpt-oss.
 - Not tested: real answers from Groq, which need a key.
+
+## 2026-12-18: Module 6, the investigation agent
+- Built an agent that reads the inspection, history and manuals, writes a checked report, and asks a person before a ticket is created.
+- The database itself refuses a ticket without an approval.
+- Tested with a stand-in for the language model that also misbehaves: forbidden tools, endless searches, invented advice, outages.
+- Not tested: the real language model. Its choices and reports still have to be measured.

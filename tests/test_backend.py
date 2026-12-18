@@ -133,6 +133,7 @@ class StandInLlm:
 
     def __init__(self):
         self.asked, self.down = [], False
+        self.script = {}  # replies that replace the normal ones, as values or functions of the message
 
     def ask(self, system, user, name, schema, **options):
         self.asked.append((name, user))
@@ -140,6 +141,23 @@ class StandInLlm:
             raise Problem(503, "llm_limit", "The free limit is used up.")
         if name == "rewritten_question":
             return {"question": "How often should grease be added to the conveyor bearing?"}, "small", 5
+        if name in self.script:
+            reply = self.script[name]
+            return (reply(user) if callable(reply) else reply), "small", 5
+        if name == "next_step":
+            allowed = user.rsplit("Allowed tools: ")[1].split(", ")
+            tool = ("generate_incident_report" if "generate_incident_report" in allowed else
+                    "retrieve_safety_procedure" if "- search_maintenance_manual" in user else allowed[0])
+            return {"why": "w", "tool": tool, "query": "grease the conveyor bearing"}, "small", 5
+        if name == "next_action":
+            return {"why": "It fits", "tool": "request_supervisor_approval", "priority": "high", "actions": [1]}, "small", 5
+        if name == "incident_report":
+            given = re.findall(r"<source number=(\d+)>\n(.*)\n(.*)", user)
+            manual = [{"text": t, "sources": [int(n)]} for n, title, t in given if title == "Conveyor manual"]
+            return {"findings": [{"text": given[0][2], "sources": [1]}], "missing": "the cause",
+                    "recommendations": [{"text": "Torque to 999 Nm.", "sources": [1]},  # not in any source
+                                        {"text": "Replace the bearing.", "sources": [1]},  # not from a manual
+                                        *manual], "safety": manual}, "large", 10
         found = re.findall(r"<source number=(\d+)>\n.*\n(.*)", user)
         said = [{"text": text, "sources": [int(n)]} for n, text in found]
         return {"answered": "yes", "statements": said + [{"text": "Torque to 999 Nm.", "sources": [1]}],
@@ -263,13 +281,13 @@ def test_bad_input(call):
 def test_approvals(call):
     path = "/approvals/APR-9001/decision"
     made = call("engineer", "POST", path, json={"decision": "approved"})
-    incident = call("operator", "GET", f"/incidents/{made['incident_id']}")
+    incident = call("operator", "GET", f"/incidents/{made['created_id']}")
     assert (incident["title"], incident["inspection_id"]) == ("Proposed", "INS-9001")
     assert "already decided" in call("engineer", "POST", path, 409, json={"decision": "approved"})["message"]
 
     path = "/approvals/APR-9002/decision"
     assert "Add a reason" in call("engineer", "POST", path, 422, json={"decision": "rejected"})["message"]
-    assert call("engineer", "POST", path, json={"decision": "rejected", "reason": "No"})["incident_id"] is None
+    assert call("engineer", "POST", path, json={"decision": "rejected", "reason": "No"})["created_id"] is None
 
 
 def test_a_failed_approval_changes_nothing(call):
@@ -306,10 +324,6 @@ def test_dashboard_matches_the_records(call):
     assert data["anomalies"] == 1
     assert sum(d["normal"] + d["anomalous"] for d in data["daily"]) == 2
     assert 1 <= len(data["activity"]) <= 6
-
-
-def test_unbuilt_features_say_so(call):
-    assert call("admin", "POST", "/agent/runs", 503)["code"] == "not_available"
 
 
 def result(category, weights, method="PatchCore"):
@@ -533,7 +547,10 @@ def test_the_database_protects_itself():
                     "select public.dashboard_summary()",
                     "select public.load_dataset(null, '{}', '[]', '')",
                     "select public.load_results(null, '[]', '', '')",
-                    "select public.save_inspection(null, '{}', '')"):
+                    "select public.save_inspection(null, '{}', '')",
+                    "select * from public.maintenance_tickets", "select * from public.notifications",
+                    "select public.start_investigation(null, '', '')", "select public.cancel_run(null, '', '')",
+                    "select public.decide_approval(null, '', 'approved', '', '')"):
             result = psql(f"set role {role}; {sql}")
             assert result.returncode != 0 and "permission denied" in result.stderr, (role, sql)
     unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "
@@ -660,3 +677,224 @@ def test_a_restart_marks_unfinished_manuals(client, call):
     client.app.state.documents.clean_up()
     row = next(d for d in call("operator", "GET", "/documents")["items"] if d["id"] == "DOC-9001")
     assert row["status"] == "failed" and "restarted" in row["error"]
+
+
+# The investigation agent -----------------------------------------------------
+
+@pytest.fixture
+def agent(client, monkeypatch):
+    """Lets a test script the language model, and skips the agent's pauses."""
+    model, waits = client.app.state.llm, []
+    monkeypatch.setattr(model, "script", {})
+    monkeypatch.setattr(client.app.state.agent, "pause", waits.append)
+    return SimpleNamespace(script=model.script, model=model, waits=waits, worker=client.app.state.agent)
+
+
+def incident(call, title="Conveyor bearing is noisy") -> str:
+    return call("operator", "POST", "/incidents", 201,
+                json={"title": title, "asset_id": "AST-9001", "severity": "medium"})["id"]
+
+
+def investigate(call, agent, incident_id) -> dict:
+    run_id = call("engineer", "POST", "/agent/runs", 202, json={"incident_id": incident_id})["id"]
+    agent.worker.wait()
+    return call("operator", "GET", f"/agent/runs/{run_id}")
+
+
+def tools(run) -> list[tuple]:
+    return [(s["tool"], s["status"], s["chosen_by"]) for s in run["steps"]]
+
+
+def tickets(incident_id) -> int:
+    return int(psql(f"select 'N:' || count(*) from maintenance_tickets where incident_id = '{incident_id}'")
+               .stdout.split("N:")[1].split()[0])
+
+
+START = [("get_inspection_result", "completed", "rule"), ("get_machine_history", "completed", "rule")]
+
+
+def test_investigation_from_incident_to_ticket(call, agent):
+    number = incident(call)
+    psql(f"update incidents set inspection_id = 'INS-9001' where id = '{number}'")
+    run = investigate(call, agent, number)
+    assert tools(run) == [*START, ("search_maintenance_manual", "completed", "model"),
+                          ("retrieve_safety_procedure", "completed", "model"),
+                          ("generate_incident_report", "completed", "rule"),
+                          ("request_supervisor_approval", "completed", "model"),
+                          ("send_notification", "completed", "rule")]
+    assert (run["status"], run["outcome"], run["model"]) == ("waiting_approval", "ticket_proposed", "large")
+    report = run["report"]
+    assert report["removed"] == 2 and report["evidence"] == "enough" and not report["gaps"]
+    assert "999" not in str(report) and "Replace the bearing" not in str(report)
+    assert all(s["sources"] for part in ("findings", "recommendations", "safety") for s in report[part])
+    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "open"
+    assert call("operator", "GET", "/notifications")["items"][0]["title"] == f"Approval needed for {number}"
+
+    request = next(a for a in call("operator", "GET", "/approvals")["items"] if a["run_id"] == run["id"])
+    text = request["payload"]["description"]
+    assert "Conveyor manual, page" in text and "Safety:" in text and request["payload"]["sources"]
+    path = f"/approvals/{request['id']}/decision"
+    call("operator", "POST", path, 403, json={"decision": "approved"})
+    made = call("engineer", "POST", path, json={"decision": "approved"})["created_id"]
+    after = call("operator", "GET", f"/incidents/{number}")
+    assert after["status"] == "scheduled" and after["tickets"][0]["id"] == made
+    assert after["tickets"][0]["approval_id"] == request["id"] and after["tickets"][0]["priority"] == "high"
+    run = call("operator", "GET", f"/agent/runs/{run['id']}")
+    assert (run["status"], run["outcome"]) == ("completed", "ticket_created") and run["finished_at"]
+    assert tools(run)[-1] == ("create_maintenance_ticket", "completed", "person")
+    call("engineer", "POST", path, 409, json={"decision": "approved"})
+    assert tickets(number) == 1
+
+    logged = [(a["actor"], a["action"], a["target_id"]) for a in call("admin", "GET", "/audit-logs")["items"]]
+    for step in run["steps"][:-1]:
+        assert ("Agent", f"Tool {step['tool']}: completed", run["id"]) in logged
+    assert ("Agent", "Approval requested", request["id"]) in logged
+    assert ("Test Engineer", "Request approved", request["id"]) in logged
+    assert ("Test Engineer", "Maintenance ticket created", made) in logged
+    assert "already has a maintenance ticket" in call(
+        "engineer", "POST", "/agent/runs", 409, json={"incident_id": number})["message"]
+
+
+def test_a_rejected_ticket_is_never_created(call, agent):
+    number = incident(call)
+    run = investigate(call, agent, number)
+    assert "No inspection is linked to this incident." in run["report"]["gaps"]
+    assert run["report"]["evidence"] == "partial"
+    request = run["approvals"][0]["id"]
+    call("engineer", "POST", f"/approvals/{request}/decision", json={"decision": "rejected", "reason": "Not now"})
+    run = call("operator", "GET", f"/agent/runs/{run['id']}")
+    assert (run["status"], run["outcome"], run["approvals"][0]["reason"]) == ("completed", "ticket_rejected", "Not now")
+    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "open"
+
+
+def test_the_model_cannot_create_a_ticket_itself(call, agent):
+    agent.script["next_step"] = {"why": "Faster", "tool": "create_maintenance_ticket", "query": "x"}
+    number = incident(call)
+    run = investigate(call, agent, number)
+    assert ("create_maintenance_ticket", "blocked", "model") in tools(run) and tickets(number) == 0
+    # After that the fixed plan takes over, so the investigation still ends properly
+    assert ("retrieve_safety_procedure", "completed", "rule") in tools(run)
+    agent.script["next_action"] = {"why": "w", "tool": "create_maintenance_ticket", "priority": "high", "actions": [1]}
+    number = incident(call)
+    run = investigate(call, agent, number)
+    assert run["outcome"] == "person_needed" and tickets(number) == 0
+    assert not call("operator", "GET", f"/incidents/{number}")["tickets"]
+
+
+def test_repeated_and_endless_searches_stop(call, agent):
+    agent.script["next_step"] = {"why": "w", "tool": "search_maintenance_manual", "query": "conveyor"}
+    run = investigate(call, agent, incident(call))
+    blocked = next(s for s in run["steps"] if s["status"] == "blocked")
+    assert "already made" in blocked["output"]["error"] and len(run["steps"]) <= 10
+    asked = iter(range(100))
+    agent.script["next_step"] = lambda message: {
+        "why": "w", "tool": message.rsplit("Allowed tools: ")[1].split(", ")[0], "query": f"conveyor {next(asked)}"}
+    run = investigate(call, agent, incident(call))
+    searches = [s["tool"] for s in run["steps"] if "query" in s["input"]]
+    assert len(searches) == 4 and "retrieve_safety_procedure" in searches and run["report"]
+
+
+@pytest.mark.parametrize("bad", [{"actions": [7]}, {"actions": []}, {"priority": "now"}, {"actions": None}])
+def test_an_invalid_proposal_goes_to_a_person(call, agent, bad):
+    agent.script["next_action"] = {"why": "w", "tool": "request_supervisor_approval", "priority": "low", "actions": [1], **bad}
+    run = investigate(call, agent, incident(call))
+    assert ("request_supervisor_approval", "blocked", "model") in tools(run)
+    assert (run["status"], run["outcome"], run["approvals"]) == ("completed", "person_needed", [])
+    assert call("operator", "GET", "/notifications")["items"][0]["title"].endswith("needs a person")
+
+
+def test_without_evidence_there_is_no_advice(call, agent):
+    agent.script["next_step"] = lambda message: {
+        "why": "w", "tool": next(t for t in ("generate_incident_report", "search_maintenance_manual",
+                                             "retrieve_safety_procedure")
+                                 if t in message.rsplit("Allowed tools: ")[1] and f"- {t}:" not in message),
+        "query": "zebra quilt marmalade"}
+    agent.script["incident_report"] = {"findings": [], "safety": [], "missing": "", "recommendations": [
+        {"text": "Replace the motor.", "sources": [1]}, {"text": "Call a vet.", "sources": [99]},
+        {"text": "Stop the line.", "sources": []}]}
+    number = incident(call, "Zebra quilt marmalade")
+    run = investigate(call, agent, number)
+    assert run["report"]["recommendations"] == [] and run["report"]["removed"] == 3
+    assert run["report"]["evidence"] == "none" and "No manual passage" in " ".join(run["report"]["gaps"])
+    assert (run["status"], run["outcome"], run["approvals"]) == ("completed", "person_needed", [])
+
+
+def test_a_broken_tool_is_reported_and_the_rest_goes_on(call, agent):
+    agent.script["next_step"] = lambda message: {
+        "why": "w", "tool": message.rsplit("Allowed tools: ")[1].split(", ")[-1], "query": "unreadable"}
+    run = investigate(call, agent, incident(call))
+    failed = next(s for s in run["steps"] if s["status"] == "failed")
+    assert "search model" in failed["output"]["error"] and agent.waits  # it was tried twice
+    assert any("did not work" in gap for gap in run["report"]["gaps"])
+    assert run["status"] == "waiting_approval" and "did not work" in str(call("operator", "GET", "/approvals")["items"][0])
+
+
+def test_the_free_limit_is_waited_for(call, agent):
+    def busy(seconds):
+        agent.waits.append(seconds)
+        agent.model.down = len(agent.waits) < 3
+
+    agent.model.down, agent.worker.pause = True, busy
+    run = investigate(call, agent, incident(call))
+    assert agent.waits == [20, 20, 20] and run["status"] == "waiting_approval"
+    agent.model.down, agent.worker.pause = True, lambda seconds: None
+    number = incident(call)
+    try:
+        run = investigate(call, agent, number)
+    finally:
+        agent.model.down = False
+    assert run["status"] == "failed" and "free limit" in run["error"]
+    assert investigate(call, agent, number)["status"] == "waiting_approval"  # it can be started again
+
+
+def test_cancelling(call, agent):
+    number = incident(call)
+    run = investigate(call, agent, number)
+    path, request = f"/agent/runs/{run['id']}/cancel", run["approvals"][0]["id"]
+    call("operator", "POST", path, 403)
+    call("engineer", "POST", path)
+    call("engineer", "POST", path, 409)
+    call("engineer", "POST", f"/approvals/{request}/decision", 409, json={"decision": "approved"})
+    assert tickets(number) == 0
+
+    def cancel_now(message):
+        newest = call("operator", "GET", "/agent/runs")["items"][0]
+        call("engineer", "POST", f"/agent/runs/{newest['id']}/cancel")
+        return {"why": "w", "tool": "search_maintenance_manual", "query": "conveyor"}
+
+    agent.script["next_step"] = cancel_now
+    run = investigate(call, agent, incident(call))
+    assert run["status"] == "cancelled" and run["report"] is None and run["approvals"] == []
+
+
+def test_which_incidents_can_be_investigated(client, call, agent, monkeypatch):
+    number = incident(call)
+    body = {"json": {"incident_id": number}}
+    call("operator", "POST", "/agent/runs", 403, **body)
+    call("engineer", "POST", "/agent/runs", 404, json={"incident_id": "INC-9999"})
+    call("engineer", "POST", "/agent/runs", 422, json={"incident_id": "x"})
+    run = investigate(call, agent, number)
+    assert "already being investigated" in call("engineer", "POST", "/agent/runs", 409, **body)["message"]
+    call("engineer", "PATCH", f"/incidents/{number}", json={"status": "resolved"})
+    late = call("engineer", "POST", f"/approvals/{run['approvals'][0]['id']}/decision", 409, json={"decision": "approved"})
+    assert "resolved in the meantime" in late["message"] and tickets(number) == 0
+    assert call("operator", "GET", f"/agent/runs/{run['id']}")["status"] == "waiting_approval"  # nothing was half done
+    call("engineer", "POST", f"/agent/runs/{run['id']}/cancel")
+    assert "already resolved" in call("engineer", "POST", "/agent/runs", 409, **body)["message"]
+    monkeypatch.setattr(client.app.state, "llm", None)
+    assert "GROQ_API_KEY" in call("engineer", "POST", "/agent/runs", 503, **body)["message"]
+
+
+def test_a_restart_ends_running_investigations_only(call, agent):
+    waiting = investigate(call, agent, incident(call))
+    psql("insert into agent_runs (id, goal) values ('RUN-9002', 'Half done')")
+    agent.worker.clean_up()
+    assert "restarted" in call("operator", "GET", "/agent/runs/RUN-9002")["error"]
+    assert call("operator", "GET", f"/agent/runs/{waiting['id']}")["status"] == "waiting_approval"
+
+
+def test_the_database_refuses_a_ticket_without_an_approval(call):
+    number = incident(call)
+    made = psql("insert into maintenance_tickets (incident_id, title, description, priority) "
+                f"values ('{number}', 't', 'd', 'low')")
+    assert made.returncode != 0 and "approval_id" in made.stderr

@@ -1,6 +1,7 @@
 """Reusable interface parts. Screens are built from these."""
 import base64
 import io
+import re
 
 import pandas as pd
 import streamlit as st
@@ -15,11 +16,13 @@ SEVERITY_BADGES = {
     "high": ("orange", ":material/arrow_upward:"),
     "critical": ("red", ":material/priority_high:"),
 }
+SOURCE_ICONS = {"manual": ":material/description:", "machine": ":material/precision_manufacturing:",
+                "inspection": ":material/center_focus_strong:", "incident": ":material/build:"}
 STATUS_COLORS = {
     "open": "blue", "scheduled": "violet", "in_progress": "orange", "resolved": "green",
     "completed": "green", "ready": "green", "approved": "green",
     "processing": "orange", "pending": "orange", "waiting_approval": "orange",
-    "rejected": "red", "failed": "red",
+    "rejected": "red", "failed": "red", "blocked": "red", "running": "blue",
 }
 
 
@@ -44,6 +47,18 @@ def empty_state(title: str, message: str, icon: str = ":material/inbox:") -> Non
     with st.container(border=True):
         st.markdown(f"{icon} **{title}**")
         st.caption(message)
+
+
+def plain(text: str) -> str:
+    """Show text from a model or a manual as it is, never as formatting, links or pictures."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~$:&])", r"\\\1", text).replace("\n", "  \n")
+
+
+def show_source(source: dict) -> None:
+    page = f", page {source['page']}" if source.get("page") else ""
+    with st.expander(f"[{source['number']}] {plain(source['title'])}{page}",
+                     icon=SOURCE_ICONS.get(source["kind"], ":material/description:")):
+        st.text(source["text"])
 
 
 def load(fetch, key: str, message: str = "Loading"):

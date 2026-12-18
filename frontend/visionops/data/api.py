@@ -95,6 +95,9 @@ class ApiProvider:
     def agent_run(self, run_id):
         return self._send("GET", f"agent/runs/{run_id}")
 
+    def notifications(self):
+        return self._items("notifications")
+
     def approvals(self):
         return self._items("approvals")
 
@@ -201,5 +204,8 @@ class ApiProvider:
     def conversation(self, conversation_id):
         return self._send("GET", f"conversations/{conversation_id}")
 
-    def start_agent_run(self, goal, inspection_id=None):
-        return self._send("POST", "agent/runs", json={"goal": goal, "inspection_id": inspection_id})
+    def start_agent_run(self, incident_id):
+        return self._send("POST", "agent/runs", json={"incident_id": incident_id})
+
+    def cancel_agent_run(self, run_id):
+        return self._send("POST", f"agent/runs/{run_id}/cancel")
