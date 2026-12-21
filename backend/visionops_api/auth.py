@@ -43,9 +43,11 @@ def current_user(request: Request) -> User:
     if scheme.lower() != "bearer" or not token:
         raise Problem(401, "not_signed_in", "Sign in to continue.")
     user_id = request.app.state.verifier.user_id(token)
-    rows = request.app.state.db.select("profiles", select="name,role", user_id=f"eq.{user_id}")
+    rows = request.app.state.db.select("profiles", select="name,role,is_active", user_id=f"eq.{user_id}")
     if not rows:
         raise Problem(403, "no_profile", "This account has no profile. Ask an admin for access.")
+    if not rows[0]["is_active"]:
+        raise Problem(403, "account_off", "This account is turned off. Ask an admin for access.")
     return User(user_id, rows[0]["name"], rows[0]["role"])
 
 
@@ -56,6 +58,11 @@ def allow(*roles: str):
         return user
 
     return check
+
+
+def own_only(user: User) -> dict:
+    """A database filter for inspections: operators may only reach their own, engineers and admins all of them."""
+    return {} if user.role in ("engineer", "admin") else {"created_by": f"eq.{user.id}"}
 
 
 AnyUser = Annotated[User, Depends(current_user)]

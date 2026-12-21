@@ -5,12 +5,12 @@ import uuid
 from base64 import b64encode
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Form, Path, Request, Response, UploadFile
+from fastapi import APIRouter, Form, Path, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps
 
 from visionops_data.store import NotPrepared
 
-from .auth import Admin, AnyUser
+from .auth import Admin, AnyUser, own_only
 from .errors import Problem
 from .routes import NEWEST, db, with_asset_name
 from .schemas import RecordId
@@ -98,12 +98,28 @@ def import_results(request: Request, user: Admin):
 
 @router.get("/inspections")
 def inspections(request: Request, user: AnyUser):
-    return {"items": [listed(r) for r in db(request).select("inspections", select=LIST, **NEWEST)]}
+    return {"items": [listed(r) for r in db(request).select(
+        "inspections", select=LIST, **own_only(user), **NEWEST)]}
+
+
+@router.get("/anomalies")
+def anomalies(
+    request: Request, user: AnyUser,
+    inspection_id: Annotated[str | None, Query(pattern=r"^INS-[0-9]{4,12}$")] = None,
+    asset_id: Annotated[str | None, Query(pattern=r"^AST-[0-9]{4,12}$")] = None,
+):
+    """Every unusual area or moment that was found, newest first."""
+    filters = {f: f"eq.{v}" for f, v in {"inspection_id": inspection_id, "asset_id": asset_id}.items() if v}
+    owner = {f"inspections.{field}": value for field, value in own_only(user).items()}
+    rows = db(request).select(
+        "anomalies", select="id,inspection_id,asset_id,kind,score,x,y,width,height,area,start_ms,end_ms,created_at,"
+                            "assets(name),inspections!inner(verdict)", **filters, **owner, **NEWEST)
+    return {"items": [{**with_asset_name(r), "verdict": r.pop("inspections")["verdict"]} for r in rows]}
 
 
 @router.get("/inspections/{inspection_id}")
 def inspection(request: Request, inspection_id: RecordId, user: AnyUser):
-    row = db(request).one("inspections", "inspection", id=f"eq.{inspection_id}",
+    row = db(request).one("inspections", "inspection", id=f"eq.{inspection_id}", **own_only(user),
                           select=f"{LIST},latency_ms,details,error,model_versions({MODEL})")
     model = described(row.pop("model_versions"))
     return {**listed(row), "model": model}
@@ -112,7 +128,8 @@ def inspection(request: Request, inspection_id: RecordId, user: AnyUser):
 @router.get("/inspections/{inspection_id}/file")
 def inspection_file(request: Request, inspection_id: RecordId, user: AnyUser,
                     view: Literal["original", "heatmap"] = "original"):
-    row = db(request).one("inspections", "inspection", id=f"eq.{inspection_id}", select="file_path,heatmap_path")
+    row = db(request).one("inspections", "inspection", id=f"eq.{inspection_id}", select="file_path,heatmap_path",
+                          **own_only(user))
     name = row["file_path" if view == "original" else "heatmap_path"]
     if not name:
         raise Problem(404, "not_found", "No picture was saved for this inspection.")

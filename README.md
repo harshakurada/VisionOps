@@ -9,8 +9,8 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Part | State |
 | --- | --- |
 | Architecture | Done: [docs/architecture.md](docs/architecture.md) |
-| Frontend, 13 screens | Working prototype with labelled sample data |
-| Backend API, database, login | Built and tested. Setup steps: [docs/setup.md](docs/setup.md) |
+| Frontend, 14 screens | Working prototype with labelled sample data |
+| Backend API, database, login, users | Built and tested. [Setup](docs/setup.md), [API](docs/api-contract.md), [security](docs/security.md) |
 | Datasets (MVTec AD, VisA) | Pipeline and Datasets page built: [docs/datasets.md](docs/datasets.md) |
 | Anomaly detection (PatchCore, PaDiM) | Built: [method](docs/vision-model.md), [measured results](docs/model-report.md) |
 | Video and webcam inspection | Built: [how it works](docs/video.md), [measured results](docs/video-report.md) |
@@ -64,7 +64,7 @@ Screens never call a service directly. They ask `get_provider()`, so connecting 
 
 ## Tests
 
-GitHub Actions runs the tests on every push. The backend tests need Postgres and PostgREST, which the workflow starts. The frontend tests open all 13 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
+GitHub Actions runs the tests on every push. The backend tests need Postgres and PostgREST, which the workflow starts. The frontend tests open all 14 screens in each preview state (sample data, slow loading, empty, error) and check the main actions and the API client.
 
 ```
 pip install -r frontend/requirements.txt pytest

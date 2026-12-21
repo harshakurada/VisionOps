@@ -1,7 +1,7 @@
 """The maintenance workflow: checking a detection, proposing a ticket, and the technician directory."""
 from fastapi import APIRouter, Request
 
-from .auth import Admin, AnyUser, Engineer
+from .auth import Admin, AnyUser, Engineer, own_only
 from .routes import db
 from .schemas import NewTechnician, Proposal, RecordId, TechnicianChanges, Verdict
 
@@ -12,6 +12,7 @@ router = APIRouter()
 def verify(request: Request, inspection_id: RecordId, body: Verdict, user: AnyUser):
     """A confirmed detection gets an incident, and the automation rules may then start the agent on it."""
     request_id = request.state.request_id
+    db(request).one("inspections", "inspection", id=f"eq.{inspection_id}", select="id", **own_only(user))
     saved = db(request).call("verify_inspection", p_actor=user.id, p_id=inspection_id, p_verdict=body.verdict,
                              p_request_id=request_id)
     run_id = None

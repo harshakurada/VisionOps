@@ -26,6 +26,7 @@ DATASETS = [
      "license": "CC BY 4.0", "link": "https://github.com/amazon-science/spot-diff"},
 ]
 
+ROLES = ["operator", "engineer", "admin"]
 SEVERITIES = ["low", "medium", "high", "critical"]
 # The normal way through the workflow. An incident can also be rejected.
 WORK_STEPS = ["new", "under_investigation", "awaiting_approval", "approved", "assigned", "in_progress", "resolved"]

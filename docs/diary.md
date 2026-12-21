@@ -59,3 +59,8 @@
 - Automation rules could be saved since Module 2, but nothing ran them. Now they start the agent.
 - The upgrade gives older incidents their new status. The tests check this with records from before the upgrade.
 - Not tested: the agent with the real language model.
+
+## 2026-12-21: Module 8, backend and database review
+- Checked every requirement against the code. Most existed since Modules 1 and 2.
+- Found and fixed: operators could open each other's inspection photos, and the dashboard showed audit entries to people who may not read the audit log.
+- Added the anomalies table, user accounts in the app, and tests that every endpoint checks the role and is documented.

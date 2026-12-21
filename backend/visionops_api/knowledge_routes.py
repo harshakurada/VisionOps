@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Form, Request, UploadFile
 
 from . import assistant, machine_records
-from .auth import Admin, AnyUser, Engineer
+from .auth import Admin, AnyUser, Engineer, own_only
 from .errors import Problem
 from .routes import NEWEST, db
 from .schemas import Question, RecordId, Search
@@ -86,7 +86,7 @@ def ask(request: Request, body: Question, user: AnyUser):
                                      "then, you can search the manuals in the Knowledge Center.")
     history = own_messages(request, body.conversation_id, user) if body.conversation_id else []
     question, rewriting = assistant.standalone(llm, body.question, history)
-    records, asset, notes = machine_records.find(db(request), question, body.asset_id)
+    records, asset, notes = machine_records.find(db(request), question, body.asset_id, own_only(user))
     found = assistant.passages(request.app.state.embedder, db(request), question, assistant.PASSAGES)
     manuals = [assistant.as_source(m) for m in found if m["similarity"] >= assistant.FLOOR]
     sources = [{"number": i, **s} for i, s in enumerate(records + manuals, 1)]

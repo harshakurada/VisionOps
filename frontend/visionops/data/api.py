@@ -68,6 +68,18 @@ class ApiProvider:
     def inspection(self, inspection_id):
         return self._send("GET", f"inspections/{inspection_id}")
 
+    def anomalies(self):
+        return self._items("anomalies")
+
+    def users(self):
+        return self._items("users")
+
+    def api_endpoints(self):
+        """What the running backend offers, from its own description."""
+        paths = self._send("GET", "openapi.json").get("paths", {})
+        return [{"method": method.upper(), "path": path, "what": facts.get("description") or facts.get("summary", "")}
+                for path, methods in paths.items() for method, facts in methods.items()]
+
     def inspection_picture(self, inspection_id, view="original") -> bytes:
         return self._request("GET", f"inspections/{inspection_id}/file", params={"view": view}).content
 
@@ -160,6 +172,9 @@ class ApiProvider:
 
     def propose_ticket(self, incident_id, description):
         return self._send("POST", f"incidents/{incident_id}/proposal", json={"description": description})
+
+    def update_user(self, user_id, payload):
+        return self._send("PATCH", f"users/{user_id}", json=payload)
 
     def create_technician(self, payload):
         return self._send("POST", "technicians", json=payload)

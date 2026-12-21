@@ -59,9 +59,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Records from before version 7 are added in between, to test that the upgrade keeps them
+          # Records from before version 7 are added in between, to test that the upgrades keep them
           for file in tests/sql/supabase_stub.sql database/migrations/00[1-6]*.sql tests/sql/before_007.sql \
-                      database/migrations/007*.sql tests/sql/seed.sql; do
+                      database/migrations/00[7-9]*.sql tests/sql/seed.sql; do
             psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee -a out.txt
           done
           # The test server treats every request as the backend's role.

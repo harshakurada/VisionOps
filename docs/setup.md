@@ -15,7 +15,7 @@ Everything happens in the browser. Never put a secret key in this repository or 
 
 Run it only once. If it fails, nothing is changed, so it is safe to fix the cause and run it again.
 
-Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos. [004_video.sql](../database/migrations/004_video.sql) adds video inspection. [005_knowledge.sql](../database/migrations/005_knowledge.sql) adds manuals, search and the assistant. [006_agent.sql](../database/migrations/006_agent.sql) adds the investigation agent and maintenance tickets. [007_workflow.sql](../database/migrations/007_workflow.sql) adds the maintenance workflow, technicians and priority rules.
+Then do the same with each later script, in number order. [002_datasets.sql](../database/migrations/002_datasets.sql) adds the dataset tables. [003_vision.sql](../database/migrations/003_vision.sql) adds model results and a private bucket for inspected photos. [004_video.sql](../database/migrations/004_video.sql) adds video inspection. [005_knowledge.sql](../database/migrations/005_knowledge.sql) adds manuals, search and the assistant. [006_agent.sql](../database/migrations/006_agent.sql) adds the investigation agent and maintenance tickets. [007_workflow.sql](../database/migrations/007_workflow.sql) adds the maintenance workflow, technicians and priority rules. [008_access.sql](../database/migrations/008_access.sql) adds the anomalies table and user accounts.
 
 ## 3. Create your login
 
@@ -23,11 +23,7 @@ Then do the same with each later script, in number order. [002_datasets.sql](../
 2. Open **Authentication > Users > Add user > Create new user**.
 3. Enter an email and a new password, and keep **Auto Confirm User** on.
 
-The first account becomes the admin. Later accounts start as operators. To change a role, run this in the SQL Editor with the right name:
-
-```sql
-update public.profiles set role = 'engineer' where name = 'their-name';
-```
+The first account becomes the admin. Later accounts start as operators. An admin changes roles in the app, under **Users and API**.
 
 ## 4. Connect the app
 
@@ -65,8 +61,9 @@ The **Fit models** workflow on GitHub publishes the models. It only has to run a
 | Action | Operator | Engineer | Admin |
 | --- | --- | --- | --- |
 | View pages, run inspections, confirm detections, report incidents | Yes | Yes | Yes |
+| See inspections and their pictures | Own only | All | All |
 | Update incidents, propose tickets, decide approvals, assign technicians, add documents, start agent runs | No | Yes | Yes |
-| Add machines, change the technician directory, delete documents, load datasets and models, manage rules, view audit logs | No | No | Yes |
+| Add machines, change the technician directory, delete documents, load datasets and models, manage rules and users, view audit logs | No | No | Yes |
 
 ## Deployment
 
