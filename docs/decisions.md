@@ -111,3 +111,12 @@ Reading the inspection and the history is always right, so code does it. The mod
 
 ## 35. A ticket is approved work on an incident (2026-12-18)
 It has no status of its own. The incident's status already says whether work is scheduled, in progress or done, and two statuses could disagree.
+
+## 36. A person confirms a photo before it becomes an incident (2026-12-21)
+The model raises false alarms, so its flag alone is not a verified detection. One click confirms it, and the rest is automatic. See [workflow.md](workflow.md).
+
+## 37. Priority comes from rules, not from the language model (2026-12-21)
+Fixed rules give the same answer every time and can be explained to a supervisor. In Module 6 the model chose the priority.
+
+## 38. The database owns the workflow (2026-12-21)
+One function changes the status and refuses every step that is not allowed. The ticket still has no status of its own, as in decision 35.

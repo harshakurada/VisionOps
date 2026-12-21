@@ -27,8 +27,9 @@ DATASETS = [
 ]
 
 SEVERITIES = ["low", "medium", "high", "critical"]
-INCIDENT_STATUSES = ["open", "scheduled", "in_progress", "resolved"]
-STATUS_LABELS = {"scheduled": "Maintenance scheduled"}
+# The normal way through the workflow. An incident can also be rejected.
+WORK_STEPS = ["new", "under_investigation", "awaiting_approval", "approved", "assigned", "in_progress", "resolved"]
+INCIDENT_STATUSES = [*WORK_STEPS, "rejected"]
 
 
 def setting(name: str) -> str:
@@ -45,4 +46,4 @@ def label(value: str | None) -> str:
     """Turn a stored code such as in_progress into display text."""
     if not value:
         return "-"
-    return STATUS_LABELS.get(value, value.replace("_", " ").capitalize())
+    return value.replace("_", " ").capitalize()

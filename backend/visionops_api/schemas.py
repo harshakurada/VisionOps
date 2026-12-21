@@ -6,7 +6,8 @@ from fastapi import Path
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Severity = Literal["low", "medium", "high", "critical"]
-Status = Literal["open", "scheduled", "in_progress", "resolved"]
+# The other statuses are reached by an approval or an assignment, never by hand.
+Status = Literal["new", "under_investigation", "in_progress", "resolved", "rejected"]
 # The strict pattern also keeps IDs safe to place in database filters.
 RecordId = Annotated[str, Path(pattern=r"^[A-Z]{3}-[0-9]{4,12}$")]
 
@@ -29,10 +30,35 @@ class NewIncident(Body):
 
 
 class IncidentChanges(Body):
-    # Left out means unchanged. Only the assignee may be cleared with null.
+    # Left out means unchanged. Resolving and rejecting need a note.
     status: Status = None
     severity: Severity = None
-    assignee: str | None = Field(None, max_length=120)
+    technician_id: str = Field(None, pattern=r"^TEC-[0-9]{4,12}$")
+    note: str = Field("", max_length=1000)
+
+
+class Verdict(Body):
+    verdict: Literal["confirmed", "false_alarm"]
+
+
+class Proposal(Body):
+    description: str = Field(min_length=10, max_length=4000)
+
+
+Skills = Annotated[list[Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]], Field(max_length=60)]
+
+
+class NewTechnician(Body):
+    name: str = Field(min_length=1, max_length=120)
+    skills: Skills = []  # product categories. Empty means any machine
+    max_open: int = Field(3, ge=1, le=20)
+
+
+class TechnicianChanges(Body):
+    name: str = Field(None, min_length=1, max_length=120)
+    skills: Skills = None
+    max_open: int = Field(None, ge=1, le=20)
+    is_active: bool = None
 
 
 class Decision(Body):

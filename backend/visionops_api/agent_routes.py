@@ -7,7 +7,7 @@ from .routes import NEWEST, db
 from .schemas import Decision, NewInvestigation, RecordId
 
 router = APIRouter()
-RUN = "id,goal,status,outcome,incident_id,created_at"
+RUN = "id,goal,status,outcome,trigger,incident_id,created_at"
 
 
 @router.get("/agent/runs")
@@ -61,5 +61,6 @@ def decide(request: Request, approval_id: RecordId, body: Decision, user: Engine
 
 @router.get("/notifications")
 def notifications(request: Request, user: AnyUser):
-    return {"items": db(request).select("notifications", select="id,run_id,incident_id,title,message,created_at",
-                                        order="created_at.desc", limit=50)}
+    return {"items": db(request).select(
+        "notifications", select="id,run_id,incident_id,recipient,title,message,created_at",
+        order="created_at.desc,id.desc", limit=50)}

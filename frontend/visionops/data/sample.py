@@ -56,16 +56,25 @@ class SampleStore:
         self.inspections.sort(key=lambda r: r["created_at"], reverse=True)
         flagged = [r for r in self.inspections if r["is_anomaly"]]
 
+        self.technicians = [
+            {"id": f"SAMPLE-TEC-{i}", "name": f"Simulated technician {letter}", "skills": skills, "max_open": 3,
+             "is_active": True, "open_jobs": jobs}
+            for i, (letter, skills, jobs) in enumerate([("A", ["bottle", "capsule"], 1), ("B", ["cable", "pcb1"], 1),
+                                                        ("C", [], 0)], 1)]
+        self.priority_rules = [
+            {"name": "Sample rule: flagged", "priority": "medium", "min_score": 0.0, "min_flagged": 1},
+            {"name": "Sample rule: repeated", "priority": "high", "min_score": 0.0, "min_flagged": 3}]
+
         self.incidents = []
         for i, (title, severity, status) in enumerate([
-            ("Surface mark needs review", "medium", "open"),
+            ("Surface mark needs review", "medium", "awaiting_approval"),
             ("Repeated flags on one machine", "high", "in_progress"),
-            ("Print position looks off", "low", "open"),
-            ("Edge damage on several parts", "critical", "scheduled"),
-            ("Tool wear suspected", "high", "scheduled"),
+            ("Print position looks off", "low", "awaiting_approval"),
+            ("Edge damage on several parts", "critical", "new"),
+            ("Tool wear suspected", "high", "assigned"),
             ("Surface crack reported", "medium", "resolved"),
             ("Residue on finished parts", "low", "resolved"),
-            ("Joint looks irregular", "medium", "resolved"),
+            ("Joint looks irregular", "medium", "rejected"),
         ], 1):
             inspection = flagged[i % len(flagged)]
             created = ago(days=i, hours=2)
@@ -73,7 +82,9 @@ class SampleStore:
                 "id": f"SAMPLE-INC-{i:03}", "title": title, "severity": severity, "status": status,
                 "description": "Sample description for previewing the layout.",
                 "asset_id": inspection["asset_id"], "asset_name": inspection["asset_name"],
-                "inspection_id": inspection["id"], "assignee": "Sample engineer", "created_at": created,
+                "inspection_id": inspection["id"], "created_at": created, "resolution": None,
+                **({"technician_id": "SAMPLE-TEC-1", "assignee": "Simulated technician A"}
+                   if status in ("assigned", "in_progress", "resolved") else {"technician_id": None, "assignee": None}),
                 "events": [{"created_at": created, "actor": "Sample user", "event": "Incident created"}],
             })
 
@@ -111,7 +122,7 @@ class SampleStore:
         ]
         self.notifications = [
             {"id": i, "run_id": r["id"], "incident_id": r["incident_id"], "title": f"Approval needed for {r['incident_id']}",
-             "message": "Sample message for previewing the layout.", "created_at": r["created_at"]}
+             "recipient": "Supervisors", "message": "Sample message for previewing the layout.", "created_at": r["created_at"]}
             for i, r in enumerate(self.agent_runs, 1)
         ]
 
@@ -199,6 +210,12 @@ class SampleProvider:
     def incident(self, incident_id):
         return self._find(self.store.incidents, incident_id)
 
+    def technicians(self):
+        return self._read(self.store.technicians)
+
+    def priority_rules(self):
+        return self._read(self.store.priority_rules)
+
     def automations(self):
         return self._read(self.store.automations)
 
@@ -225,13 +242,13 @@ class SampleProvider:
             date = r["created_at"][:10]
             day = days.setdefault(date, {"date": date, "normal": 0, "anomalous": 0})
             day["anomalous" if r["is_anomaly"] else "normal"] += 1
-        active = [r for r in incidents if r["status"] != "resolved"]
+        active = [r for r in incidents if r["status"] not in ("resolved", "rejected")]
         return {
             "machines": len(assets),
             "active_incidents": len(active),
             "anomalies": sum(r["is_anomaly"] for r in inspections),
-            "pending_maintenance": sum(r["status"] == "scheduled" for r in incidents),
-            "resolved_incidents": len(incidents) - len(active),
+            "pending_maintenance": sum(r["status"] in ("approved", "assigned") for r in incidents),
+            "resolved_incidents": sum(r["status"] == "resolved" for r in incidents),
             "severity": dict(Counter(r["severity"] for r in active)),
             "daily": list(days.values()),
             "activity": [] if empty else self.store.audit_logs[:6],
@@ -249,9 +266,9 @@ class SampleProvider:
     def create_incident(self, payload):
         now = datetime.now(timezone.utc).isoformat()
         incident = {
-            "description": "", "inspection_id": None, "assignee": None, **payload,
+            "description": "", "inspection_id": None, "technician_id": None, "assignee": None, **payload,
             "asset_name": self._find(self.store.assets, payload["asset_id"])["name"],
-            "id": f"SAMPLE-INC-{len(self.store.incidents) + 1:03}", "status": "open", "created_at": now,
+            "id": f"SAMPLE-INC-{len(self.store.incidents) + 1:03}", "status": "new", "created_at": now,
             "events": [{"created_at": now, "actor": YOU, "event": "Incident created"}],
         }
         self.store.incidents.insert(0, incident)
@@ -259,7 +276,13 @@ class SampleProvider:
         return incident
 
     def update_incident(self, incident_id, payload):
-        incident = self.incident(incident_id)
+        incident, payload = self.incident(incident_id), dict(payload)
+        if note := payload.pop("note", None):
+            payload["resolution"] = note
+        if technician_id := payload.get("technician_id"):
+            payload["assignee"] = self._find(self.store.technicians, technician_id)["name"]
+            if incident["status"] == "approved":
+                payload["status"] = "assigned"
         for field, value in payload.items():
             if incident.get(field) == value:
                 continue
@@ -277,15 +300,50 @@ class SampleProvider:
             raise ApiError("This request was already decided.")
         approval.update(status=decision, reason=reason)
         self.store.log(f"Request {decision}", approval_id)
-        run = self._find(self.store.agent_runs, approval["run_id"])
-        run.update(status="completed", outcome="ticket_created" if decision == "approved" else "ticket_rejected")
+        if approval["run_id"]:
+            self._find(self.store.agent_runs, approval["run_id"]).update(
+                status="completed", outcome="ticket_created" if decision == "approved" else "ticket_rejected")
         if decision == "approved":
             payload = approval["payload"]
             self.incident(payload["incident_id"])["tickets"] = [{
                 "id": f"SAMPLE-TKT-{approval_id[-1]}", "title": payload["title"], "priority": payload["severity"],
                 "description": payload["description"], "approval_id": approval_id}]
-            self.update_incident(payload["incident_id"], {"status": "scheduled"})
+            self.update_incident(payload["incident_id"], {"status": "approved"})
+            self.update_incident(payload["incident_id"], {"technician_id": "SAMPLE-TEC-3"})
+        else:
+            self.update_incident(approval["payload"]["incident_id"], {"status": "rejected", "note": reason})
         return approval
+
+    def verify_inspection(self, inspection_id, verdict):
+        inspection = self._find(self.store.inspections, inspection_id)
+        inspection["verdict"] = verdict
+        self.store.log("Detection confirmed" if verdict == "confirmed" else "Detection marked as a false alarm",
+                       inspection_id)
+        if verdict == "confirmed":
+            self.create_incident({
+                "title": f"Anomaly confirmed: {inspection['asset_name']}", "asset_id": inspection["asset_id"],
+                "severity": "medium", "description": "Sample incident.", "inspection_id": inspection_id})
+        return inspection
+
+    def propose_ticket(self, incident_id, description):
+        incident = self.incident(incident_id)
+        self.store.approvals.append({
+            "id": f"SAMPLE-APR-{len(self.store.approvals) + 1}", "action": "create_maintenance_ticket",
+            "status": "pending", "run_id": None, "created_at": datetime.now(timezone.utc).isoformat(),
+            "payload": {"title": f"Maintenance: {incident['title']}", "severity": incident["severity"],
+                        "incident_id": incident_id, "asset_id": incident["asset_id"],
+                        "asset_name": incident["asset_name"], "inspection_id": incident["inspection_id"],
+                        "description": description, "sources": []}})
+        self.update_incident(incident_id, {"status": "awaiting_approval"})
+
+    def create_technician(self, payload):
+        self.store.technicians.append({**payload, "id": f"SAMPLE-TEC-{len(self.store.technicians) + 1}",
+                                       "is_active": True, "open_jobs": 0})
+        self.store.log("Technician added", self.store.technicians[-1]["id"])
+
+    def update_technician(self, technician_id, payload):
+        self._find(self.store.technicians, technician_id).update(payload)
+        self.store.log("Technician changed", technician_id)
 
     def create_automation(self, payload):
         rule = {**payload, "id": f"SAMPLE-RUL-{len(self.store.automations) + 1}"}

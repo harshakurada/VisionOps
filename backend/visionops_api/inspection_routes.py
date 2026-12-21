@@ -20,7 +20,7 @@ router = APIRouter()
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 50_000_000
 FORMATS = ("PNG", "JPEG", "BMP", "WEBP")
-LIST = "id,created_at,asset_id,source,status,score,threshold,is_anomaly,heatmap_path,assets(name)"
+LIST = "id,created_at,asset_id,source,status,score,threshold,is_anomaly,verdict,heatmap_path,assets(name)"
 MODEL = "id,method,category,threshold,weights_path,experiments(dataset,metrics)"
 
 

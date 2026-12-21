@@ -150,7 +150,7 @@ class StandInLlm:
                     "retrieve_safety_procedure" if "- search_maintenance_manual" in user else allowed[0])
             return {"why": "w", "tool": tool, "query": "grease the conveyor bearing"}, "small", 5
         if name == "next_action":
-            return {"why": "It fits", "tool": "request_supervisor_approval", "priority": "high", "actions": [1]}, "small", 5
+            return {"why": "It fits", "tool": "request_supervisor_approval", "actions": [1]}, "small", 5
         if name == "incident_report":
             given = re.findall(r"<source number=(\d+)>\n(.*)\n(.*)", user)
             manual = [{"text": t, "sources": [int(n)]} for n, title, t in given if title == "Conveyor manual"]
@@ -255,13 +255,12 @@ def test_machines(call):
 def test_incident_life(call):
     new = call("operator", "POST", "/incidents", 201, json={
         "title": "Leak", "asset_id": "AST-9001", "severity": "low", "description": "Oil"})
-    assert (new["status"], new["asset_name"]) == ("open", "Test machine")
+    assert (new["status"], new["asset_name"]) == ("new", "Test machine")
     path = f"/incidents/{new['id']}"
-    changed = call("engineer", "PATCH", path, json={"status": "scheduled", "severity": "low", "assignee": "Asha"})
+    changed = call("engineer", "PATCH", path, json={"status": "under_investigation", "severity": "high"})
     assert [e["event"] for e in changed["events"]] == [
-        "Incident created", "Status changed from open to scheduled", "Assignee changed from none to Asha"]
+        "Incident created", "Severity changed from low to high", "Status changed from new to under_investigation"]
     assert changed["events"][1]["actor"] == "Test Engineer"
-    assert call("engineer", "PATCH", path, json={"assignee": None})["assignee"] is None
     logged = [r["action"] for r in call("admin", "GET", "/audit-logs")["items"] if r["target_id"] == new["id"]]
     assert sorted(logged) == sorted(e["event"] for e in call("operator", "GET", path)["events"])
 
@@ -273,7 +272,7 @@ def test_bad_input(call):
     call("operator", "POST", "/incidents", 404, json={**good, "asset_id": "AST-0000"})
     call("operator", "GET", "/incidents/INC-999999", 404)
     call("operator", "GET", "/incidents/eq.1,or=(1)", 422)
-    call("engineer", "PATCH", "/incidents/INC-999999", 404, json={"status": "open"})
+    call("engineer", "PATCH", "/incidents/INC-999999", 404, json={"status": "new"})
     call("engineer", "PATCH", "/incidents/INC-999999", 422, json={"status": None})
     call("operator", "GET", "/nowhere", 404)
 
@@ -305,6 +304,7 @@ def test_rules(call):
     assert listed[rule["id"]]["is_enabled"] is True
     assert call("operator", "GET", f"/automations/{rule['id']}/runs") == {"items": []}
     call("admin", "PATCH", "/automations/RUL-999999", 404, json={"is_enabled": True})
+    call("admin", "PATCH", f"/automations/{rule['id']}", json={"is_enabled": False})
 
 
 def test_reads_match_the_contract(call):
@@ -318,7 +318,7 @@ def test_reads_match_the_contract(call):
 def test_dashboard_matches_the_records(call):
     data = call("operator", "GET", "/dashboard/summary")
     incidents = call("operator", "GET", "/incidents")["items"]
-    active = [i for i in incidents if i["status"] != "resolved"]
+    active = [i for i in incidents if i["status"] not in ("resolved", "rejected")]
     assert data["active_incidents"] == len(active) == sum(data["severity"].values())
     assert data["machines"] == len(call("operator", "GET", "/assets")["items"])
     assert data["anomalies"] == 1
@@ -550,7 +550,13 @@ def test_the_database_protects_itself():
                     "select public.save_inspection(null, '{}', '')",
                     "select * from public.maintenance_tickets", "select * from public.notifications",
                     "select public.start_investigation(null, '', '')", "select public.cancel_run(null, '', '')",
-                    "select public.decide_approval(null, '', 'approved', '', '')"):
+                    "select public.decide_approval(null, '', 'approved', '', '')",
+                    "select * from public.technicians", "select * from public.priority_rules",
+                    "select public.verify_inspection(null, '', 'confirmed', '')",
+                    "select public.propose_ticket(null, '', '', '')", "select public.technician_list()",
+                    "select public.save_technician(null, null, '{}', '')",
+                    "select public.assign_technician(null, null, '', null, '')",
+                    "select public.set_incident_status(null, null, '', 'resolved', '', '')"):
             result = psql(f"set role {role}; {sql}")
             assert result.returncode != 0 and "permission denied" in result.stderr, (role, sql)
     unprotected = psql("select 'OPEN:' || relname from pg_class where relnamespace = 'public'::regnamespace "
@@ -727,7 +733,7 @@ def test_investigation_from_incident_to_ticket(call, agent):
     assert report["removed"] == 2 and report["evidence"] == "enough" and not report["gaps"]
     assert "999" not in str(report) and "Replace the bearing" not in str(report)
     assert all(s["sources"] for part in ("findings", "recommendations", "safety") for s in report[part])
-    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "open"
+    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "awaiting_approval"
     assert call("operator", "GET", "/notifications")["items"][0]["title"] == f"Approval needed for {number}"
 
     request = next(a for a in call("operator", "GET", "/approvals")["items"] if a["run_id"] == run["id"])
@@ -737,8 +743,18 @@ def test_investigation_from_incident_to_ticket(call, agent):
     call("operator", "POST", path, 403, json={"decision": "approved"})
     made = call("engineer", "POST", path, json={"decision": "approved"})["created_id"]
     after = call("operator", "GET", f"/incidents/{number}")
-    assert after["status"] == "scheduled" and after["tickets"][0]["id"] == made
-    assert after["tickets"][0]["approval_id"] == request["id"] and after["tickets"][0]["priority"] == "high"
+    assert (after["status"], after["assignee"]) == ("assigned", "Simulated technician A")
+    ticket = after["tickets"][0]
+    # INS-9001 scored 0.9, so the rules raise the priority above the medium severity of the incident
+    assert (ticket["id"], ticket["approval_id"]) == (made, request["id"]) and ticket["priority"] in ("high", "critical")
+    assert ticket["priority"] == request["payload"]["severity"] and "score 0.90" in request["payload"]["priority_reason"]
+    assert [e["event"] for e in after["events"]] == [
+        "Incident created", f"Investigation {run['id']} started", "Status changed from new to under_investigation",
+        "Status changed from under_investigation to awaiting_approval", f"Maintenance ticket {made} approved and created",
+        "Status changed from awaiting_approval to approved", "Assigned to Simulated technician A",
+        "Status changed from approved to assigned"]
+    assert [e["actor"] for e in after["events"]] == [
+        "operator", "Test Engineer", "Test Engineer", "Agent", "Test Engineer", "Test Engineer", "Automation", "Automation"]
     run = call("operator", "GET", f"/agent/runs/{run['id']}")
     assert (run["status"], run["outcome"]) == ("completed", "ticket_created") and run["finished_at"]
     assert tools(run)[-1] == ("create_maintenance_ticket", "completed", "person")
@@ -764,7 +780,11 @@ def test_a_rejected_ticket_is_never_created(call, agent):
     call("engineer", "POST", f"/approvals/{request}/decision", json={"decision": "rejected", "reason": "Not now"})
     run = call("operator", "GET", f"/agent/runs/{run['id']}")
     assert (run["status"], run["outcome"], run["approvals"][0]["reason"]) == ("completed", "ticket_rejected", "Not now")
-    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "open"
+    after = call("operator", "GET", f"/incidents/{number}")
+    assert tickets(number) == 0 and (after["status"], after["resolution"]) == ("rejected", "Not now")
+    assert "Reopen it first" in call("engineer", "POST", "/agent/runs", 409, json={"incident_id": number})["message"]
+    reopened = call("engineer", "PATCH", f"/incidents/{number}", json={"status": "new"})
+    assert (reopened["status"], reopened["resolution"], reopened["closed_at"]) == ("new", None, None)
 
 
 def test_the_model_cannot_create_a_ticket_itself(call, agent):
@@ -774,7 +794,7 @@ def test_the_model_cannot_create_a_ticket_itself(call, agent):
     assert ("create_maintenance_ticket", "blocked", "model") in tools(run) and tickets(number) == 0
     # After that the fixed plan takes over, so the investigation still ends properly
     assert ("retrieve_safety_procedure", "completed", "rule") in tools(run)
-    agent.script["next_action"] = {"why": "w", "tool": "create_maintenance_ticket", "priority": "high", "actions": [1]}
+    agent.script["next_action"] = {"why": "w", "tool": "create_maintenance_ticket", "actions": [1]}
     number = incident(call)
     run = investigate(call, agent, number)
     assert run["outcome"] == "person_needed" and tickets(number) == 0
@@ -794,9 +814,9 @@ def test_repeated_and_endless_searches_stop(call, agent):
     assert len(searches) == 4 and "retrieve_safety_procedure" in searches and run["report"]
 
 
-@pytest.mark.parametrize("bad", [{"actions": [7]}, {"actions": []}, {"priority": "now"}, {"actions": None}])
+@pytest.mark.parametrize("bad", [{"actions": [7]}, {"actions": []}, {"actions": None}])
 def test_an_invalid_proposal_goes_to_a_person(call, agent, bad):
-    agent.script["next_action"] = {"why": "w", "tool": "request_supervisor_approval", "priority": "low", "actions": [1], **bad}
+    agent.script["next_action"] = {"why": "w", "tool": "request_supervisor_approval", "actions": [1], **bad}
     run = investigate(call, agent, incident(call))
     assert ("request_supervisor_approval", "blocked", "model") in tools(run)
     assert (run["status"], run["outcome"], run["approvals"]) == ("completed", "person_needed", [])
@@ -844,6 +864,7 @@ def test_the_free_limit_is_waited_for(call, agent):
     finally:
         agent.model.down = False
     assert run["status"] == "failed" and "free limit" in run["error"]
+    assert call("operator", "GET", f"/incidents/{number}")["status"] == "new"
     assert investigate(call, agent, number)["status"] == "waiting_approval"  # it can be started again
 
 
@@ -855,7 +876,7 @@ def test_cancelling(call, agent):
     call("engineer", "POST", path)
     call("engineer", "POST", path, 409)
     call("engineer", "POST", f"/approvals/{request}/decision", 409, json={"decision": "approved"})
-    assert tickets(number) == 0
+    assert tickets(number) == 0 and call("operator", "GET", f"/incidents/{number}")["status"] == "new"
 
     def cancel_now(message):
         newest = call("operator", "GET", "/agent/runs")["items"][0]
@@ -875,9 +896,11 @@ def test_which_incidents_can_be_investigated(client, call, agent, monkeypatch):
     call("engineer", "POST", "/agent/runs", 422, json={"incident_id": "x"})
     run = investigate(call, agent, number)
     assert "already being investigated" in call("engineer", "POST", "/agent/runs", 409, **body)["message"]
-    call("engineer", "PATCH", f"/incidents/{number}", json={"status": "resolved"})
+    note = {"status": "rejected", "note": "Not needed"}
+    call("engineer", "PATCH", f"/incidents/{number}", 409, json=note)  # only the approval can end the wait
+    psql(f"update incidents set status = 'resolved' where id = '{number}'")
     late = call("engineer", "POST", f"/approvals/{run['approvals'][0]['id']}/decision", 409, json={"decision": "approved"})
-    assert "resolved in the meantime" in late["message"] and tickets(number) == 0
+    assert "no longer waits" in late["message"] and tickets(number) == 0
     assert call("operator", "GET", f"/agent/runs/{run['id']}")["status"] == "waiting_approval"  # nothing was half done
     call("engineer", "POST", f"/agent/runs/{run['id']}/cancel")
     assert "already resolved" in call("engineer", "POST", "/agent/runs", 409, **body)["message"]
@@ -898,3 +921,213 @@ def test_the_database_refuses_a_ticket_without_an_approval(call):
     made = psql("insert into maintenance_tickets (incident_id, title, description, priority) "
                 f"values ('{number}', 't', 'd', 'low')")
     assert made.returncode != 0 and "approval_id" in made.stderr
+
+
+# The maintenance workflow ----------------------------------------------------
+
+def add_machine(call, name, category="screw") -> str:
+    return call("admin", "POST", "/assets", 201, json={"name": name, "category": category})["id"]
+
+
+def add_inspection(number, asset, score=0.6, flagged=True, age="0 hours") -> str:
+    made = psql("insert into inspections (id, asset_id, source, status, score, threshold, is_anomaly, created_at) values "
+                f"('{number}', '{asset}', 'image', 'completed', {score}, 0.5, {flagged}, now() - interval '{age}')")
+    assert made.returncode == 0, made.stderr
+    return number
+
+
+def verify(call, number, verdict="confirmed", status=200):
+    return call("operator", "POST", f"/inspections/{number}/verdict", status, json={"verdict": verdict})
+
+
+def report(call, asset, title="Loose guard") -> str:
+    return call("operator", "POST", "/incidents", 201,
+                json={"title": title, "asset_id": asset, "severity": "low"})["id"]
+
+
+def approve_work(call, number) -> dict:
+    """Proposes a ticket by hand and approves it."""
+    made = call("engineer", "POST", f"/incidents/{number}/proposal", 201, json={"description": "Tighten the guard bolts."})
+    call("engineer", "POST", f"/approvals/{made['approval_id']}/decision", json={"decision": "approved"})
+    return call("operator", "GET", f"/incidents/{number}")
+
+
+def test_the_upgrade_kept_older_incidents():
+    rows = psql("select id || '=' || (select e.event from incident_events e where e.incident_id = i.id "
+                "order by e.id limit 1) from incidents i where id like 'INC-800%'").stdout
+    for number, before, after in ((1, "open", "new"), (2, "open", "awaiting_approval"), (3, "open", "under_investigation"),
+                                  (4, "scheduled", "approved"), (5, "scheduled", "new")):
+        assert f"INC-800{number}=Status renamed from {before} to {after} by database version 7" in rows
+    kept = psql("select id || '=' || status || '.' from incidents where id in ('INC-8004', 'INC-8006', 'INC-8007')").stdout
+    assert all(s in kept for s in ("INC-8004=approved.", "INC-8006=in_progress.", "INC-8007=resolved."))
+
+
+def test_a_confirmed_detection_becomes_an_incident(call):
+    asset = add_machine(call, "Screw line 1")
+    add_inspection("INS-9101", asset)
+    made = verify(call, "INS-9101")
+    row = call("operator", "GET", f"/incidents/{made['incident_id']}")
+    assert (row["status"], row["severity"], row["inspection_id"]) == ("new", "medium", "INS-9101")
+    assert "score 0.60, and 1 flagged" in row["description"] and made["run_id"] is None  # no rule is on
+    assert call("operator", "GET", "/inspections/INS-9101")["verdict"] == "confirmed"
+    assert "already checked" in verify(call, "INS-9101", status=409)["message"]
+    note = call("operator", "GET", "/notifications")["items"][0]
+    assert (note["title"], note["recipient"]) == (f"New incident {row['id']}", "Supervisors")
+    actions = [(a["actor"], a["action"], a["target_id"]) for a in call("admin", "GET", "/audit-logs")["items"]]
+    assert ("operator", "Detection confirmed", "INS-9101") in actions and ("operator", "Incident created", row["id"]) in actions
+
+
+def test_only_flagged_inspections_can_be_confirmed(call):
+    asset = add_machine(call, "Screw line 2")
+    add_inspection("INS-9111", asset, 0.2, False)
+    add_inspection("INS-9112", asset)
+    before = len(call("operator", "GET", "/incidents")["items"])
+    verify(call, "INS-9111", status=409)
+    verify(call, "INS-9999", status=404)
+    verify(call, "INS-9112", "maybe", 422)
+    assert verify(call, "INS-9112", "false_alarm")["incident_id"] is None
+    assert len(call("operator", "GET", "/incidents")["items"]) == before
+
+
+def test_priority_rules(client, call):
+    def priority(number, severity=None):
+        found = client.app.state.db.call("priority_for", p_inspection_id=number, p_asset_id=asset, p_severity=severity)
+        return found["priority"]
+
+    asset = add_machine(call, "Screw line 3")
+    add_inspection("INS-9120", asset, 0.7, age="30 hours")
+    first = add_inspection("INS-9121", asset, 0.6)
+    assert priority(first) == "medium"  # the older one is outside the 24 hours
+    assert priority(first, "critical") == "critical" and priority(first, "low") == "medium"
+    strong = add_inspection("INS-9122", asset, 0.95)
+    assert priority(strong) == "high"
+    add_inspection("INS-9123", asset, 0.6)
+    assert priority(first) == "high" and priority(strong) == "critical"
+    verify(call, "INS-9123", "false_alarm")
+    assert priority(first) == "medium" and priority(strong) == "high"
+    assert priority(None) == "low" and priority(None, "high") == "high"
+    assert len(call("operator", "GET", "/priority-rules")["items"]) == 4
+
+
+def test_work_from_proposal_to_resolution(call):
+    number = report(call, add_machine(call, "Screw line 4"))
+    path = f"/incidents/{number}"
+    call("operator", "POST", f"{path}/proposal", 403, json={"description": "Tighten the guard bolts."})
+    call("engineer", "POST", f"{path}/proposal", 422, json={"description": "Fix"})
+    asked = call("engineer", "POST", f"{path}/proposal", 201, json={"description": "Tighten the guard bolts."})["approval_id"]
+    assert call("operator", "GET", path)["status"] == "awaiting_approval" and tickets(number) == 0
+    call("engineer", "POST", f"{path}/proposal", 409, json={"description": "Tighten the guard bolts."})
+    call("engineer", "POST", "/agent/runs", 409, json={"incident_id": number})
+    call("engineer", "POST", f"/approvals/{asked}/decision", json={"decision": "approved"})
+    row = call("operator", "GET", path)
+    assert (row["status"], row["assignee"]) == ("assigned", "Simulated technician C")  # the one who knows screws
+    assert (row["tickets"][0]["description"], row["tickets"][0]["priority"]) == ("Tighten the guard bolts.", "low")
+    assert call("operator", "GET", "/notifications")["items"][0]["recipient"] == "Simulated technician C"
+    jobs = {t["name"]: t["open_jobs"] for t in call("operator", "GET", "/technicians")["items"]}
+    assert jobs["Simulated technician C"] == 1
+
+    call("engineer", "PATCH", path, 409, json={"status": "resolved", "note": "Too early"})
+    call("operator", "PATCH", path, 403, json={"status": "in_progress"})
+    assert call("engineer", "PATCH", path, json={"status": "in_progress"})["status"] == "in_progress"
+    assert "Write a note" in call("engineer", "PATCH", path, 409, json={"status": "resolved"})["message"]
+    done = call("engineer", "PATCH", path, json={"status": "resolved", "note": "Bolts tightened"})
+    assert (done["status"], done["resolution"]) == ("resolved", "Bolts tightened") and done["closed_at"]
+    call("engineer", "PATCH", path, 409, json={"status": "new"})
+    jobs = {t["name"]: t["open_jobs"] for t in call("operator", "GET", "/technicians")["items"]}
+    assert jobs["Simulated technician C"] == 0
+    logged = {a["action"] for a in call("admin", "GET", "/audit-logs")["items"] if a["target_id"] == number}
+    assert logged == {e["event"] for e in done["events"]} - {f"Maintenance ticket {row['tickets'][0]['id']} approved and created"}
+
+
+def test_no_step_can_be_skipped(call):
+    number = report(call, "AST-9001")
+    path = f"/incidents/{number}"
+    for status in ("in_progress", "resolved"):
+        call("engineer", "PATCH", path, 409, json={"status": status, "note": "x"})
+    for status in ("awaiting_approval", "approved", "assigned"):
+        call("engineer", "PATCH", path, 422, json={"status": status})
+    call("engineer", "PATCH", path, 409, json={"technician_id": "TEC-0001"})
+    call("engineer", "PATCH", path, 409, json={"status": "rejected"})
+    assert call("engineer", "PATCH", path, json={"status": "rejected", "note": "Duplicate"})["resolution"] == "Duplicate"
+    call("engineer", "POST", f"{path}/proposal", 409, json={"description": "Tighten the guard bolts."})
+    assert tickets(number) == 0
+    waiting = [a for a in call("operator", "GET", "/approvals")["items"] if a["payload"].get("incident_id") == number]
+    assert waiting == []  # the refused proposal left nothing behind
+
+
+def test_technician_directory(call):
+    call("engineer", "POST", "/technicians", 403, json={"name": "X"})
+    call("admin", "POST", "/technicians", 422, json={"name": "X", "skills": ["a b"]})
+    new = call("admin", "POST", "/technicians", 201, json={"name": "Simulated technician E", "skills": ["tile"], "max_open": 1})["id"]
+    call("admin", "POST", "/technicians", 409, json={"name": "Simulated technician E"})
+    call("engineer", "PATCH", f"/technicians/{new}", 403, json={"max_open": 2})
+    call("admin", "PATCH", "/technicians/TEC-9999", 404, json={"max_open": 2})
+    asset = add_machine(call, "Tile line", "tile")
+    first, second, third = (approve_work(call, report(call, asset)) for _ in range(3))
+    assert first["assignee"] == "Simulated technician E"
+    assert second["assignee"] == third["assignee"] == "Simulated technician D"  # E is full, and D takes any product
+    full = call("engineer", "PATCH", f"/incidents/{second['id']}", 409, json={"technician_id": new})
+    assert "as many open jobs" in full["message"]
+    call("admin", "PATCH", f"/technicians/{new}", json={"max_open": 2})
+    moved = call("engineer", "PATCH", f"/incidents/{second['id']}", json={"technician_id": new})
+    assert (moved["assignee"], moved["status"]) == ("Simulated technician E", "assigned")
+    call("admin", "PATCH", f"/technicians/{new}", json={"skills": [], "is_active": False})
+    row = next(t for t in call("operator", "GET", "/technicians")["items"] if t["id"] == new)
+    assert (row["skills"], row["is_active"], row["max_open"], row["open_jobs"]) == ([], False, 2, 2)
+    call("engineer", "PATCH", f"/incidents/{third['id']}", 409, json={"technician_id": new})
+    call("engineer", "PATCH", f"/incidents/{third['id']}", 404, json={"technician_id": "TEC-9999"})
+
+
+def test_approved_work_waits_when_nobody_is_free(call):
+    people = [t["id"] for t in call("operator", "GET", "/technicians")["items"] if t["is_active"]]
+    for person in people:
+        call("admin", "PATCH", f"/technicians/{person}", json={"is_active": False})
+    try:
+        row = approve_work(call, report(call, add_machine(call, "Screw line 5")))
+    finally:
+        for person in people:
+            call("admin", "PATCH", f"/technicians/{person}", json={"is_active": True})
+    assert (row["status"], row["assignee"]) == ("approved", None) and row["tickets"]
+    assert call("operator", "GET", "/notifications")["items"][0]["title"] == f"No technician is free for {row['id']}"
+    call("engineer", "PATCH", f"/incidents/{row['id']}", 409, json={"status": "in_progress"})
+    chosen = next(t for t in call("operator", "GET", "/technicians")["items"] if t["name"].endswith("C"))
+    done = call("engineer", "PATCH", f"/incidents/{row['id']}", json={"technician_id": chosen["id"]})
+    assert (done["status"], done["assignee"]) == ("assigned", "Simulated technician C")
+
+
+def test_rules_start_the_agent(client, call, agent, monkeypatch):
+    asset = add_machine(call, "Screw line 6")
+    rules = [call("admin", "POST", "/automations", 201, json={
+        "name": f"From {least}", "trigger": "anomaly_detected", "min_score": least, "action": "start_agent_run",
+        "is_enabled": True})["id"] for least in (0.5, 0.7, 0.9)]
+
+    def history(rule):
+        return call("operator", "GET", f"/automations/{rule}/runs")["items"]
+
+    try:
+        made = verify(call, add_inspection("INS-9131", asset, 0.8))
+        agent.worker.wait()
+        run = call("operator", "GET", f"/agent/runs/{made['run_id']}")
+        assert (run["trigger"], run["status"], run["incident_id"]) == ("automation", "waiting_approval", made["incident_id"])
+        assert call("operator", "GET", f"/incidents/{made['incident_id']}")["status"] == "awaiting_approval"
+        assert [(h["status"], h["agent_run_id"], h["inspection_id"]) for h in history(rules[1])] == [
+            ("started", run["id"], "INS-9131")]
+        assert history(rules[0])[0]["status"] == "skipped" and "Another rule" in history(rules[0])[0]["error"]
+        assert history(rules[2]) == []
+
+        monkeypatch.setattr(agent.worker, "ready", False)
+        made = verify(call, add_inspection("INS-9132", asset, 0.8))
+        assert made["incident_id"] and made["run_id"] is None and "Groq" in history(rules[1])[0]["error"]
+        monkeypatch.setattr(agent.worker, "ready", True)
+
+        # A video that meets the conditions set for it creates an incident too
+        done = finished(client, call, start_video(call, video_id="mvtec_ad-bottle", create_incident="true"))
+        agent.worker.wait()
+        started = history(rules[1])[0]
+        assert (started["status"], started["inspection_id"]) == ("started", done["id"])
+        refused = verify(call, done["id"], "false_alarm", 409)
+        assert "Reject that incident instead" in refused["message"]
+        assert verify(call, done["id"])["incident_id"] == done["details"]["incident_id"]  # no second incident
+    finally:
+        for rule in rules:
+            call("admin", "PATCH", f"/automations/{rule}", json={"is_enabled": False})

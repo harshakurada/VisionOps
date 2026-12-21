@@ -60,7 +60,8 @@ def add_asset(request: Request, body: NewAsset, user: Admin):
 
 # Incidents ------------------------------------------------------------------
 
-INCIDENT = "id,title,description,severity,status,asset_id,inspection_id,assignee,created_at,assets(name)"
+INCIDENT = ("id,title,description,severity,status,asset_id,inspection_id,technician_id,assignee,resolution,"
+            "closed_at,created_at,assets(name)")
 
 
 @router.get("/incidents")
@@ -122,7 +123,7 @@ def switch_automation(request: Request, rule_id: RecordId, body: RuleSwitch, use
 
 @router.get("/automations/{rule_id}/runs")
 def automation_runs(request: Request, rule_id: RecordId, user: AnyUser):
-    return {"items": db(request).select("automation_runs", select="created_at,inspection_id,status",
+    return {"items": db(request).select("automation_runs", select="created_at,inspection_id,agent_run_id,status,error",
                                         rule_id=f"eq.{rule_id}", **NEWEST)}
 
 

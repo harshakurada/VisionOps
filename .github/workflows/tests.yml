@@ -18,14 +18,18 @@ env:
 
 jobs:
   frontend:
+    strategy:
+      fail-fast: false
+      matrix:  # two halves that together run every test
+        part: ["renders_in_every_state", "not renders_in_every_state"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: "*/requirements.txt" }
-      - run: pip install -q -r frontend/requirements.txt pytest==9.1.1
-      - run: set -o pipefail; pytest -q tests/test_frontend.py 2>&1 | tee out.txt
+        with: { python-version: "3.12" }
+      - run: pip install -q uv && uv pip install -q --system -r frontend/requirements.txt pytest==9.1.1
+      - run: set -o pipefail; pytest -q tests/test_frontend.py -k "${{ matrix.part }}" 2>&1 | tee out.txt
         shell: bash
       - if: failure()
         run: python -c "$SHOW_FAILURE"
@@ -55,7 +59,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for file in tests/sql/supabase_stub.sql database/migrations/*.sql tests/sql/seed.sql; do
+          # Records from before version 7 are added in between, to test that the upgrade keeps them
+          for file in tests/sql/supabase_stub.sql database/migrations/00[1-6]*.sql tests/sql/before_007.sql \
+                      database/migrations/007*.sql tests/sql/seed.sql; do
             psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee -a out.txt
           done
           # The test server treats every request as the backend's role.

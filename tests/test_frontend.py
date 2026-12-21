@@ -65,7 +65,8 @@ def test_dashboard_numbers_match_the_records():
     store = SampleStore()
     data = SampleProvider(store).dashboard()
     assert data["machines"] == len(store.assets)
-    assert data["active_incidents"] + data["resolved_incidents"] == len(store.incidents)
+    rejected = sum(r["status"] == "rejected" for r in store.incidents)
+    assert data["active_incidents"] + data["resolved_incidents"] + rejected == len(store.incidents)
     assert sum(data["severity"].values()) == data["active_incidents"]
     assert sum(d["anomalous"] for d in data["daily"]) == data["anomalies"]
     assert sum(d["normal"] + d["anomalous"] for d in data["daily"]) == len(store.inspections)
@@ -95,7 +96,7 @@ def test_approving_creates_a_ticket():
     button(app, "Approve").click().run()
     assert not app.exception
     store = app.session_state["sample_store"]
-    assert store.incidents[0]["tickets"] and store.incidents[0]["status"] == "scheduled"
+    assert store.incidents[0]["tickets"] and store.incidents[0]["status"] == "assigned"
     assert store.approvals[0]["status"] == "approved" and store.agent_runs[0]["outcome"] == "ticket_created"
     app.switch_page("views/incidents.py").run()
     assert not app.exception and any("Maintenance ticket" in h.value for h in app.subheader)
@@ -110,12 +111,62 @@ def test_rejecting_needs_a_reason():
 
 def test_incident_update_is_saved_and_logged():
     app = open_view("incidents")
-    app.selectbox(key="status_SAMPLE-INC-001").select("resolved")
-    button(app, "Save changes").click().run()
+    next(s for s in app.selectbox if s.label == "Incident to open").select("SAMPLE-INC-002").run()
+    button(app, "Mark as resolved").click().run()
+    assert "Write a note first." in [e.value for e in app.error]
+    app.text_area(key="note_resolved_SAMPLE-INC-002").input("Belt replaced")
+    button(app, "Mark as resolved").click().run()
     assert not app.exception
     store = app.session_state["sample_store"]
-    assert store.incidents[0]["status"] == "resolved"
-    assert "Status changed from open to resolved" in [r["action"] for r in store.audit_logs]
+    assert (store.incidents[1]["status"], store.incidents[1]["resolution"]) == ("resolved", "Belt replaced")
+    assert "Status changed from in_progress to resolved" in [r["action"] for r in store.audit_logs]
+
+
+def test_only_possible_steps_are_offered():
+    app = open_view("incidents")
+    offered = {}
+    for row in app.session_state["sample_store"].incidents:
+        next(s for s in app.selectbox if s.label == "Incident to open").select(row["id"]).run()
+        assert not app.exception
+        offered[row["status"]] = {b.label for b in app.button}
+    steps = {"Send for approval", "Reject", "Start work", "Mark as resolved", "Reopen"}
+    assert {status: labels & steps for status, labels in offered.items()} == {
+        "awaiting_approval": set(), "in_progress": {"Mark as resolved"}, "new": {"Send for approval", "Reject"},
+        "assigned": {"Start work"}, "resolved": set(), "rejected": {"Reopen"}}
+
+
+def test_proposing_a_ticket_by_hand():
+    app = open_view("incidents")
+    next(s for s in app.selectbox if s.label == "Incident to open").select("SAMPLE-INC-004").run()
+    app.text_area(key="work_SAMPLE-INC-004").input("Grind the edge and check it")
+    button(app, "Send for approval").click().run()
+    assert not app.exception
+    store = app.session_state["sample_store"]
+    assert store.incidents[3]["status"] == "awaiting_approval" and store.approvals[-1]["status"] == "pending"
+    app.switch_page("views/agents.py").run()
+    app.button(key=f"approve_{store.approvals[-1]['id']}").click().run()
+    assert not app.exception and store.incidents[3]["status"] == "assigned" and store.incidents[3]["tickets"]
+
+
+def test_confirming_a_detection():
+    app = open_view("anomaly_analysis")
+    before = len(app.session_state["sample_store"].incidents)
+    button(app, "Confirm the defect").click().run()
+    assert not app.exception
+    incidents = app.session_state["sample_store"].incidents
+    assert len(incidents) == before + 1 and incidents[0]["title"].startswith("Anomaly confirmed")
+    assert "Confirm the defect" not in [b.label for b in app.button]
+
+
+def test_changing_the_technician_directory():
+    app = open_view("incidents")
+    app.text_input(key="technician_name").input("Simulated technician Z")
+    button(app, "Add technician").click().run()
+    app.toggle(key="active_SAMPLE-TEC-1").set_value(False)
+    button(app, "Save technician").click().run()
+    assert not app.exception
+    people = app.session_state["sample_store"].technicians
+    assert people[-1]["name"] == "Simulated technician Z" and people[0]["is_active"] is False
 
 
 def test_creating_and_switching_a_rule():
@@ -357,9 +408,15 @@ def inspection_reply(request: httpx.Request) -> httpx.Response:
                                                     "title": "Approval needed", "message": "Line 1: decide.",
                                                     "created_at": RUN["created_at"]}]})
     if path in ("incidents", "incidents/INC-0001"):
-        row = {"id": "INC-0001", "title": "Crack", "severity": "high", "status": "open", "asset_name": "Line 1",
+        row = {"id": "INC-0001", "title": "Crack", "severity": "high", "status": "new", "asset_name": "Line 1",
                "created_at": RUN["created_at"], "events": [], "tickets": []}
         return httpx.Response(200, json=row if path.endswith("1") else {"items": [row]})
+    if path == "technicians":
+        return httpx.Response(200, json={"items": [{"id": "TEC-0001", "name": "Simulated technician A", "skills": ["bottle"],
+                                                    "max_open": 3, "is_active": True, "open_jobs": 0}]})
+    if path == "priority-rules":
+        return httpx.Response(200, json={"items": [
+            {"name": "Flagged", "priority": "medium", "min_score": 0, "min_flagged": 1}]})
     if path == "assets":
         return httpx.Response(200, json={"items": [{"id": "AST-0001", "name": "Line 1", "category": "bottle"}]})
     return dataset_reply(request)

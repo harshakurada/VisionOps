@@ -17,7 +17,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | --- | --- |
 | `GET /dashboard/summary` | `machines`, `active_incidents`, `anomalies`, `pending_maintenance`, `resolved_incidents`, `severity` (name to count), `daily` (`date`, `normal`, `anomalous`), `activity` (audit entries) |
 | `GET /assets` | `id`, `name`, `category`, `location` |
-| `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `heatmap_url` |
+| `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `verdict` (`confirmed`, `false_alarm` or `null`), `heatmap_url` |
 | `GET /inspections/{id}` | the same, plus `latency_ms`, `details` (`distance`, `distance_threshold`, `above_normal`, `normal_images`, `regions`) and `model` (`method`, `category`, `dataset`, `metrics`). Each region has `x`, `y`, `width`, `height`, `area` as shares of the image, and `score`. |
 | `GET /inspections/{id}/frames` | for videos, per checked frame: `timestamp_ms`, `score`, `is_anomaly`, `latency_ms`, `has_picture`, `details` (as for a photo, plus `truth` for replay videos) |
 | `GET /inspections/{id}/frames/{ms}/file` | A JPEG heatmap. Only flagged frames have one |
@@ -30,12 +30,14 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /conversations/{id}` | `messages`: `role`, `content`, `model`, `created_at`, and for answers `details`, with the same fields as a reply of `POST /assistant/ask` |
 | `GET /agent/runs` | `id`, `goal`, `status` (`running`, `waiting_approval`, `completed`, `failed` or `cancelled`), `outcome` (`ticket_proposed`, `ticket_created`, `ticket_rejected` or `person_needed`), `incident_id`, `created_at` |
 | `GET /agent/runs/{id}` | the same, plus `report` (`findings`, `recommendations`, `safety`, `missing`, `removed`, `evidence`, `gaps`, `sources`), `steps` (`step_no`, `tool`, `status`, `input`, `output`, `chosen_by`, `why`, `latency_ms`), `approvals`, `error`, `model`, `tokens_used`, `finished_at` |
-| `GET /notifications` | `id`, `run_id`, `incident_id`, `title`, `message`, `created_at` |
-| `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `asset_name`, `incident_id`, `inspection_id`, `description`, `sources`) |
+| `GET /notifications` | `id`, `run_id`, `incident_id`, `recipient`, `title`, `message`, `created_at` |
+| `GET /approvals` | `id`, `action`, `status`, `run_id`, `created_at`, `payload` (`title`, `severity`, `priority_reason`, `asset_name`, `incident_id`, `inspection_id`, `description`, `sources`) |
 | `GET /incidents` | `id`, `title`, `severity`, `status`, `asset_name`, `created_at` |
-| `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `assignee`, `events` (`created_at`, `actor`, `event`) and `tickets` (`id`, `title`, `description`, `priority`, `approval_id`) |
+| `GET /incidents/{id}` | the same, plus `description`, `inspection_id`, `technician_id`, `assignee`, `resolution`, `closed_at`, `events` (`created_at`, `actor`, `event`) and `tickets` (`id`, `title`, `description`, `priority`, `approval_id`) |
 | `GET /automations` | `id`, `name`, `trigger`, `min_score`, `action`, `is_enabled` |
-| `GET /automations/{id}/runs` | `created_at`, `inspection_id`, `status` |
+| `GET /automations/{id}/runs` | `created_at`, `inspection_id`, `agent_run_id`, `status` (`started` or `skipped`), `error` |
+| `GET /technicians` | `id`, `name`, `skills`, `max_open`, `is_active`, `open_jobs` |
+| `GET /priority-rules` | `name`, `priority`, `min_score`, `min_flagged` |
 | `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured metric, such as `image_auroc`, `image_precision`, `image_recall`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `latency_ms` |
 | `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` |
 
@@ -51,7 +53,11 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /assets` | `name`, `category`, `location` (admin) |
 | `POST /datasets/{id}/load` | nothing (admin). Copies the pipeline's records into the database. |
 | `POST /incidents` | `title`, `asset_id`, `severity`, `description` |
-| `PATCH /incidents/{id}` | `status`, `severity`, `assignee` |
+| `PATCH /incidents/{id}` | any of `status` (`new`, `under_investigation`, `in_progress`, `resolved`, `rejected`), `severity`, `technician_id`, and `note`, which resolving and rejecting need |
+| `POST /incidents/{id}/proposal` | `description`. Asks for approval of a ticket written by a person. Returns `approval_id`. |
+| `POST /inspections/{id}/verdict` | `verdict` (`confirmed` or `false_alarm`). Returns `incident_id`, and `run_id` if a rule started the agent. |
+| `POST /technicians` | `name`, `skills`, `max_open` (admin) |
+| `PATCH /technicians/{id}` | any of `name`, `skills`, `max_open`, `is_active` (admin) |
 | `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason`. Returns `created_id`, the ticket or incident it created. |
 | `POST /automations` | `name`, `trigger`, `min_score`, `action`, `is_enabled` |
 | `PATCH /automations/{id}` | `is_enabled` |
@@ -70,7 +76,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 ## Allowed values
 
 - Severity: `low`, `medium`, `high`, `critical`
-- Incident status: `open`, `scheduled`, `in_progress`, `resolved`
+- Incident status: `new`, `under_investigation`, `awaiting_approval`, `approved`, `assigned`, `in_progress`, `resolved`, `rejected`
 
 Lists return the newest 500 records. `GET /health` needs no login. `GET /me` returns `id`, `name` and `role`.
 

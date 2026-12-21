@@ -16,7 +16,7 @@ It will combine anomaly detection on product images, answers grounded in mainten
 | Video and webcam inspection | Built: [how it works](docs/video.md), [measured results](docs/video-report.md) |
 | Manuals, semantic search, assistant | Built: [how it works](docs/knowledge.md), [measured search results](docs/search-report.md) |
 | Incident investigation agent | Built: [how it works](docs/agent.md). Not yet tried with the real language model |
-| Automation rules that start the agent | Not built yet |
+| Maintenance workflow, technicians, automation rules | Built: [how it works](docs/workflow.md) |
 
 Without its secrets, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
 

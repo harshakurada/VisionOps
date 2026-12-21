@@ -53,6 +53,7 @@ def incident_for(job: Job, events: list[dict]) -> dict | None:
 class VideoWorker:
     def __init__(self, db, files, inspector):
         self._db, self._files, self._inspector = db, files, inspector
+        self.on_incident = None  # told about every incident a video creates
         self._queue, self._lock, self._thread = Queue(MAX_WAITING), Lock(), None
 
     def clean_up(self) -> None:
@@ -132,7 +133,7 @@ class VideoWorker:
         if not frames:
             raise Problem(422, "invalid", "No frame of this video could be read.")
         best, events = max(frames, key=lambda f: f["score"]), find_events(frames)
-        self._db.call(
+        incident_id = self._db.call(
             "finish_video", p_actor=job.actor, p_id=job.inspection_id, p_request_id=job.request_id,
             p_incident=incident_for(job, events),
             p_result={"score": best["score"], "threshold": 0.5, "is_anomaly": bool(events),
@@ -140,3 +141,5 @@ class VideoWorker:
                       "latency_ms": round(median(f["latency_ms"] for f in frames)),
                       "details": {"events": events, "planned": len(frames),
                                   "processing_ms": round((time.perf_counter() - started) * 1000)}})
+        if incident_id and self.on_incident:
+            self.on_incident(incident_id, job.inspection_id, best["score"], job.actor, job.request_id)
