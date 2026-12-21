@@ -27,9 +27,11 @@ CHOSEN_BY = {"rule": "Fixed step", "model": "Chosen by the model", "person": "Do
 STEP_ICONS = {"completed": ":material/check_circle:", "failed": ":material/error:", "blocked": ":material/block:"}
 OUTCOMES = {
     "ticket_proposed": "A maintenance ticket is proposed and waits for a decision under **Approvals**.",
-    "ticket_created": "A person approved the proposal, and the maintenance ticket was created.",
+    "ticket_created": "A person approved the proposal, and the maintenance ticket was created. Follow the work in Incident "
+                      "Management.",
     "ticket_rejected": "A person rejected the proposal. No ticket was created.",
-    "person_needed": "The agent did not propose a ticket. A person has to look at this incident.",
+    "person_needed": "The agent did not propose a ticket. Look at the incident in Incident Management, then write the "
+                     "ticket yourself or reject the incident.",
 }
 EVIDENCE = {"enough": ("Evidence found for every part", "green"), "partial": ("Some evidence is missing", "orange"),
             "none": ("Not enough evidence for a recommendation", "red")}
@@ -51,6 +53,8 @@ def approval_card(approval: dict) -> None:
                 severity_badge(payload["severity"])
             st.caption(f"{label(approval['action'])} for {payload.get('asset_name', 'unknown machine')}. "
                        f"Incident: {payload.get('incident_id') or 'none'}. Run: {approval.get('run_id') or 'none'}.")
+        if payload.get("priority_reason"):
+            st.caption(f"Priority: {plain(payload['priority_reason'])}")
         st.text(payload.get("description", ""))
         for source in payload.get("sources") or []:
             show_source(source)
@@ -172,9 +176,9 @@ with runs_tab:
         follow(chosen_run)
 
 with start_tab:
-    incidents = [i for i in load(provider.incidents, "agent_incidents", "Loading incidents") if i["status"] != "resolved"]
+    incidents = [i for i in load(provider.incidents, "agent_incidents", "Loading incidents") if i["status"] in ("new", "under_investigation")]
     if not incidents:
-        empty_state("No open incidents", "The agent works on an incident. Create one in Incident Management first.")
+        empty_state("Nothing to investigate", "The agent works on new incidents. Create one in Incident Management first.")
     else:
         incident = st.selectbox("Incident", incidents, format_func=lambda i: f"{i['id']}: {i['title']}")
         st.caption("The agent reads the inspection, the machine's history and the manuals, writes a report, and may "
@@ -186,12 +190,13 @@ with start_tab:
 
 with notes_tab:
     notifications = load(provider.notifications, "notifications", "Loading notifications")
-    st.caption("Messages from the agent to the team. They are shown here only; nothing is sent by email or phone.")
+    st.caption("Messages from the workflow and the agent. They are shown here only; nothing is sent by email or phone.")
     if not notifications:
-        empty_state("No notifications", "The agent leaves a message here when it needs a person.",
+        empty_state("No notifications", "New incidents, approvals and assigned work are announced here.",
                     ":material/notifications:")
     for note in notifications:
         with st.container(border=True):
             st.markdown(f":material/notifications: **{plain(note['title'])}**")
             st.text(note["message"])
-            st.caption(f"{note['created_at'][:16].replace('T', ' ')} UTC, {note.get('run_id') or 'no run'}")
+            st.caption(f"{note['created_at'][:16].replace('T', ' ')} UTC, for {note.get('recipient') or 'Supervisors'}, "
+                       f"{note.get('incident_id') or 'no incident'}")

@@ -107,6 +107,12 @@ class ApiProvider:
     def incident(self, incident_id):
         return self._send("GET", f"incidents/{incident_id}")
 
+    def technicians(self):
+        return self._items("technicians")
+
+    def priority_rules(self):
+        return self._items("priority-rules")
+
     def automations(self):
         return self._items("automations")
 
@@ -148,6 +154,18 @@ class ApiProvider:
 
     def update_incident(self, incident_id, payload):
         return self._send("PATCH", f"incidents/{incident_id}", json=payload)
+
+    def verify_inspection(self, inspection_id, verdict):
+        return self._send("POST", f"inspections/{inspection_id}/verdict", json={"verdict": verdict})
+
+    def propose_ticket(self, incident_id, description):
+        return self._send("POST", f"incidents/{incident_id}/proposal", json={"description": description})
+
+    def create_technician(self, payload):
+        return self._send("POST", "technicians", json=payload)
+
+    def update_technician(self, technician_id, payload):
+        return self._send("PATCH", f"technicians/{technician_id}", json=payload)
 
     def decide(self, approval_id, decision, reason):
         return self._send(

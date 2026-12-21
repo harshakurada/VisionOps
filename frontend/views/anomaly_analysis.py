@@ -4,7 +4,16 @@ import base64
 import streamlit as st
 
 from visionops import charts
-from visionops.components import empty_state, inspection_result, load, page_header, section, status_badge, table
+from visionops.components import (
+    empty_state,
+    inspection_result,
+    load,
+    page_header,
+    section,
+    status_badge,
+    table,
+    verdict_controls,
+)
 from visionops.data import get_provider
 from visionops.video import replay_file, video_progress, video_result
 
@@ -62,6 +71,8 @@ else:
                        help="Scores at or above this are flagged.")
         empty_state("No heatmap", "The model did not save one for this inspection." if provider.live else
                     "Heatmaps come from the anomaly model, so sample records have none.", ":material/gradient:")
+with right:
+    verdict_controls(chosen)
 with right.container(border=True):
     section(f"Score history: {chosen['asset_name']}", "All inspections of this machine")
     history = [r for r in rows if r["asset_id"] == chosen["asset_id"] and r.get("score") is not None]

@@ -109,7 +109,9 @@ This is a summary; `database/migrations/` is the exact definition. "->" means a 
 - `approvals`: run_id, action, payload_json, status, reviewer_id, reason, decided_at
 
 **Operations**
-- `incidents`: title, description, severity, status, asset_id, inspection_id, approval_id, assignee
+- `incidents`: title, description, severity, status, asset_id, inspection_id, approval_id, technician_id, assignee, resolution, closed_at
+- `technicians`: name, skills, max_open, is_active
+- `priority_rules`: name, priority, min_score, min_flagged
 - `incident_events`: incident_id, actor, event
 - `automation_rules`: name, trigger, min_score, action, is_enabled
 - `automation_runs`: rule_id, inspection_id, agent_run_id, status, error

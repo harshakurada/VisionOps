@@ -13,7 +13,7 @@ Both use the same PatchCore models, thresholds and heatmaps as photos. See [visi
 2. A background worker takes one video at a time. For each chosen moment it decodes the frame, runs the model and saves the score straight away, so the page can show progress.
 3. Heatmaps are stored for flagged frames only. An uploaded video is deleted after the check.
 4. Flagged frames next to each other become one **event** with a start, an end and its highest score.
-5. If an event meets the conditions you chose (lowest score, frames in a row), **one incident per video** is created. It lists the time of every such event.
+5. If an event meets the conditions you chose (lowest score, frames in a row), **one incident per video** is created, and the automation rules are applied to it. It lists the time of every such event.
 
 If the app restarts halfway, the inspection is marked as failed with that reason.
 

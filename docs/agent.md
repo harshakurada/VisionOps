@@ -1,6 +1,6 @@
 # The incident investigation agent
 
-A person starts it on an incident. From there it works alone until it needs a decision it may not make. Then it stops and waits for a supervisor. So it is a **supervised agent**: nobody clicks through the steps, but it cannot change a maintenance record by itself.
+A person or an automation rule starts it on an incident. From there it works alone until it needs a decision it may not make. Then it stops and waits for a supervisor. So it is a **supervised agent**: nobody clicks through the steps, but it cannot change a maintenance record by itself.
 
 ## What happens in a run
 
@@ -10,7 +10,7 @@ A person starts it on an incident. From there it works alone until it needs a de
 | 2. Read the machine's earlier records | `get_machine_history` | Fixed rule |
 | 3. Search the manuals, 2 to 4 times | `search_maintenance_manual`, `retrieve_safety_procedure` | The model chooses the tool, the words, and when to stop. Each kind is required at least once. |
 | 4. Write the report | `generate_incident_report` | The model writes it, our code checks it |
-| 5. Propose a ticket, or hand over to a person | `request_supervisor_approval` | The model, if the report has a supported recommendation. It also chooses the priority and which recommendations to include. |
+| 5. Propose a ticket, or hand over to a person | `request_supervisor_approval` | The model, if the report has a supported recommendation. It also chooses which recommendations to include. The priority comes from fixed rules: see [workflow.md](workflow.md). |
 | 6. Tell the team | `send_notification` | Fixed rule |
 | 7. Create the ticket | `create_maintenance_ticket` | A person, by approving |
 

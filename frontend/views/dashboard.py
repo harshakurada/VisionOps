@@ -19,7 +19,7 @@ tiles = {
 with st.container(key="kpis"):
     for title, field in tiles.items():
         st.metric(title, data.get(field, 0), border=True)
-st.caption("Anomalies cover the last 14 days. Pending maintenance counts active incidents with work scheduled.")
+st.caption("Anomalies cover the last 14 days. Pending maintenance is approved work that has not started.")
 
 left, right = st.columns([1.7, 1])
 with left.container(border=True):
@@ -29,11 +29,11 @@ with left.container(border=True):
     else:
         empty_state("No inspections yet", "Run one from Visual Inspection to start this chart.")
 with right.container(border=True):
-    section("Active incidents by severity", "Excludes resolved incidents")
+    section("Active incidents by severity", "Excludes resolved and rejected incidents")
     if data.get("severity"):
         charts.severity_distribution(data["severity"], "severity")
     else:
-        empty_state("No active incidents", "Open incidents will be counted here.")
+        empty_state("No active incidents", "Incidents that need work will be counted here.")
 
 left, right = st.columns([1.7, 1])
 with left.container(border=True):

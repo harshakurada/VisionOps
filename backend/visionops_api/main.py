@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException
 
 from .agent import AgentWorker
 from .agent_routes import router as agent_router
+from .automation import Automation
 from .dataset_routes import router as dataset_router
 from .document_worker import DocumentWorker
 from .errors import Problem
@@ -17,6 +18,7 @@ from .knowledge_routes import router as knowledge_router
 from .routes import router
 from .video_routes import router as video_router
 from .video_worker import VideoWorker
+from .workflow_routes import router as workflow_router
 
 log = logging.getLogger("visionops")
 
@@ -38,6 +40,8 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.state.embedder, app.state.llm = embedder, llm
     app.state.documents = DocumentWorker(db, embedder)
     app.state.agent = AgentWorker(db, embedder, llm)
+    app.state.automation = Automation(db, app.state.agent)
+    app.state.worker.on_incident = app.state.automation.incident_created
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
@@ -71,4 +75,5 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.include_router(dataset_router, prefix="/api/v1")
     app.include_router(knowledge_router, prefix="/api/v1")
     app.include_router(agent_router, prefix="/api/v1")
+    app.include_router(workflow_router, prefix="/api/v1")
     return app

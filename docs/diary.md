@@ -53,3 +53,9 @@
 - The database itself refuses a ticket without an approval.
 - Tested with a stand-in for the language model that also misbehaves: forbidden tools, endless searches, invented advice, outages.
 - Not tested: the real language model. Its choices and reports still have to be measured.
+
+## 2026-12-21: Module 7, the maintenance workflow
+- Built the eight statuses, confirming a detection, priority rules, a simulated technician directory, assignment, notifications and resolution.
+- Automation rules could be saved since Module 2, but nothing ran them. Now they start the agent.
+- The upgrade gives older incidents their new status. The tests check this with records from before the upgrade.
+- Not tested: the agent with the real language model.

@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import assistant
 from .machine_records import INSPECTION, describe_incident, describe_inspection, history
 from .routes import with_asset_name
-from .schemas import Severity
 
 PASSAGES = 3  # for each search
 
@@ -249,7 +248,6 @@ def send_notification(use: Services, given: NotificationInput) -> NotificationOu
 # 8. Asking for approval ---------------------------------------------------------
 
 class ApprovalInput(Shape):
-    priority: Severity
     actions: list[int] = Field(min_length=1, max_length=8)  # numbers of recommendations in the report
 
 
@@ -278,7 +276,7 @@ def request_supervisor_approval(use: Services, given: ApprovalInput) -> Approval
         parts.append("Not known:\n" + "\n".join(f"- {gap}" for gap in report["gaps"]))
     cited = {n for s in work + report["safety"] for n in s["sources"]}
     case.approval_id = use.db.call("request_ticket", p_run_id=case.run_id, p_payload={
-        "title": f"Maintenance: {case.incident['title']}"[:200], "severity": given.priority,
+        "title": f"Maintenance: {case.incident['title']}"[:200],  # the database adds the priority
         "incident_id": case.incident["id"], "inspection_id": case.incident["inspection_id"],
         "asset_id": case.asset["id"], "asset_name": case.asset["name"], "description": "\n\n".join(parts),
         "sources": [s for s in report["sources"] if s["number"] in cited]})

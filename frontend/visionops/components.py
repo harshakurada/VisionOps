@@ -19,7 +19,8 @@ SEVERITY_BADGES = {
 SOURCE_ICONS = {"manual": ":material/description:", "machine": ":material/precision_manufacturing:",
                 "inspection": ":material/center_focus_strong:", "incident": ":material/build:"}
 STATUS_COLORS = {
-    "open": "blue", "scheduled": "violet", "in_progress": "orange", "resolved": "green",
+    "new": "blue", "under_investigation": "blue", "awaiting_approval": "orange", "assigned": "violet",
+    "in_progress": "orange", "resolved": "green",
     "completed": "green", "ready": "green", "approved": "green",
     "processing": "orange", "pending": "orange", "waiting_approval": "orange",
     "rejected": "red", "failed": "red", "blocked": "red", "running": "blue",
@@ -253,6 +254,26 @@ def inspection_result(result: dict, original: bytes | None = None, truth_picture
                           help="Time the model needed for this image. Sending it and drawing the map come on top.")
         regions_table(details, result.get("id", "result"))
         model_note(model)
+
+
+def verdict_controls(row: dict) -> None:
+    """A person confirms a flagged inspection. That creates the incident, so the model alone never does."""
+    if not row.get("is_anomaly") or row.get("status") != "completed":
+        return
+    if row.get("verdict"):
+        confirmed = row["verdict"] == "confirmed"
+        st.badge("Confirmed by a person" if confirmed else "False alarm, says a person",
+                 color="red" if confirmed else "gray", icon=":material/how_to_reg:")
+        return
+    provider, number = get_provider(), row["id"]
+    with st.container(border=True):
+        section("Is this a real defect?", "Confirming creates an incident, with a priority from the priority rules.")
+        with st.container(horizontal=True):
+            if st.button("Confirm the defect", type="primary", icon=":material/check:", key=f"confirm_{number}"):
+                act(lambda: provider.verify_inspection(number, "confirmed"),
+                    "Confirmed. Its incident is in Incident Management.")
+            if st.button("False alarm", icon=":material/close:", key=f"false_{number}"):
+                act(lambda: provider.verify_inspection(number, "false_alarm"), "Saved as a false alarm.")
 
 
 def run_inspection(send, ready: bool, key: str, signature: str) -> dict | None:
