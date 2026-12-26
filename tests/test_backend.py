@@ -552,6 +552,7 @@ def test_the_database_protects_itself():
                     "select public.start_investigation(null, '', '')", "select public.cancel_run(null, '', '')",
                     "select public.decide_approval(null, '', 'approved', '', '')",
                     "select * from public.technicians", "select * from public.priority_rules",
+                    "select * from public.anomalies", "select public.update_user(null, null, '{}', '')",
                     "select public.verify_inspection(null, '', 'confirmed', '')",
                     "select public.propose_ticket(null, '', '', '')", "select public.technician_list()",
                     "select public.save_technician(null, null, '{}', '')",
@@ -929,9 +930,10 @@ def add_machine(call, name, category="screw") -> str:
     return call("admin", "POST", "/assets", 201, json={"name": name, "category": category})["id"]
 
 
-def add_inspection(number, asset, score=0.6, flagged=True, age="0 hours") -> str:
-    made = psql("insert into inspections (id, asset_id, source, status, score, threshold, is_anomaly, created_at) values "
-                f"('{number}', '{asset}', 'image', 'completed', {score}, 0.5, {flagged}, now() - interval '{age}')")
+def add_inspection(number, asset, score=0.6, flagged=True, age="0 hours", owner="operator") -> str:
+    made = psql("insert into inspections (id, asset_id, source, status, score, threshold, is_anomaly, created_at, created_by) "
+                f"values ('{number}', '{asset}', 'image', 'completed', {score}, 0.5, {flagged}, now() - interval '{age}', "
+                f"'{USERS[owner]}')")
     assert made.returncode == 0, made.stderr
     return number
 
@@ -1131,3 +1133,124 @@ def test_rules_start_the_agent(client, call, agent, monkeypatch):
     finally:
         for rule in rules:
             call("admin", "PATCH", f"/automations/{rule}", json={"is_enabled": False})
+
+
+# Anomalies, users and who may see what ---------------------------------------
+
+def test_anomalies_of_older_inspections_were_added(call):
+    rows = [a for a in call("engineer", "GET", "/anomalies?asset_id=AST-8001")["items"]]
+    assert sorted((a["inspection_id"], a["kind"], a["score"]) for a in rows) == [
+        ("INS-8001", "region", 0.6), ("INS-8001", "region", 0.8), ("INS-8002", "moment", 0.7), ("INS-8003", "whole", 0.6)]
+    strongest = next(a for a in rows if a["score"] == 0.8)
+    assert (strongest["x"], strongest["height"], strongest["area"], strongest["asset_name"]) == (0.1, 0.4, 0.05, "Older machine")
+    call("engineer", "GET", "/anomalies?asset_id=eq.1", 422)
+
+
+def test_every_new_result_saves_its_anomalies(client, call):
+    photo_id = send_photo(call)["id"]
+    video = finished(client, call, start_video(call, video_id="mvtec_ad-bottle"))
+    normal = add_inspection("INS-9201", "AST-9001", 0.1, False)
+    found = {i: [(a["kind"], a["start_ms"], a["end_ms"]) for a in
+                 call("operator", "GET", f"/anomalies?inspection_id={i}")["items"]] for i in (photo_id, video["id"], normal)}
+    assert found == {photo_id: [("whole", None, None)], video["id"]: [("moment", 0, 1000)], normal: []}
+
+
+def test_operators_only_reach_their_own_inspections(client, call):
+    asset = add_machine(call, "Private line")
+    theirs = add_inspection("INS-9211", asset, owner="admin")
+    own = add_inspection("INS-9212", asset)
+    psql(f"update inspections set file_path = 'x.jpg', heatmap_path = 'x.jpg' where id = '{theirs}'; "
+         f"insert into inspection_frames values ('{theirs}', 0, 0.9, true, 'x.jpg')")
+    client.app.state.files.save({"x.jpg": photo(kind="JPEG")})
+    for path in ("", "/file", "/file?view=heatmap", "/frames", "/frames/0/file"):
+        call("operator", "GET", f"/inspections/{theirs}{path}", 404)
+        for who in ("engineer", "admin"):
+            headers = {"Authorization": f"Bearer {token(who)}"}
+            assert client.get(f"/api/v1/inspections/{theirs}{path}", headers=headers).status_code == 200, (who, path)
+    assert verify(call, theirs, status=404)["code"] == "not_found"
+
+    def listed(who, path, field):
+        return {r[field] for r in call(who, "GET", path)["items"]} & {theirs, own}
+
+    assert listed("operator", "/inspections", "id") == listed("operator", "/anomalies", "inspection_id") == {own}
+    assert listed("engineer", "/inspections", "id") == listed("engineer", "/anomalies", "inspection_id") == {theirs, own}
+    # The assistant must not tell what the pages hide
+    reply = ask(call, f"Why was {theirs} flagged?", asset_id=asset)
+    assert reply["notes"] == [f"There is no record called {theirs}."] and theirs not in str(reply["citations"])
+    machine = next(c for c in reply["citations"] if c["kind"] == "machine")
+    assert "1 saved inspections that this person may see" in machine["text"]
+    assert theirs in str(ask(call, f"Why was {theirs} flagged?", "engineer")["citations"])
+
+
+def test_the_dashboard_does_not_show_other_peoples_activity(call):
+    call("admin", "POST", "/assets", 201, json={"name": "Hidden line", "category": "bottle"})
+    assert call("admin", "GET", "/dashboard/summary")["activity"][0]["action"] == "Machine added"
+    mine = call("operator", "GET", "/dashboard/summary")["activity"]
+    assert mine and "Machine added" not in {a["action"] for a in mine}
+
+
+# What each role is needed for. Everything else is open to every signed-in user.
+NEEDS = {
+    "engineer": {"POST /agent/runs", "POST /agent/runs/{}/cancel", "POST /approvals/{}/decision", "POST /documents",
+                 "PATCH /incidents/{}", "POST /incidents/{}/proposal"},
+    "admin": {"POST /assets", "POST /automations", "PATCH /automations/{}", "GET /audit-logs", "DELETE /documents/{}",
+              "POST /datasets/{}/load", "POST /experiments/import", "POST /technicians", "PATCH /technicians/{}",
+              "GET /users", "PATCH /users/{}"}}
+
+
+def endpoints(client) -> dict[str, str]:
+    """Each endpoint as in NEEDS, with its real path."""
+    paths = client.get("/api/v1/openapi.json").json()["paths"]
+    return {f"{method.upper()} {re.sub('{[^}]*}', '{}', path.removeprefix('/api/v1'))}": path
+            for path, methods in paths.items() for method in methods}
+
+
+def test_every_endpoint_checks_the_role(client):
+    known = endpoints(client)
+    assert NEEDS["engineer"] | NEEDS["admin"] <= known.keys()
+    for name, path in known.items():
+        for who, refused in (("operator", NEEDS["engineer"] | NEEDS["admin"]), ("engineer", NEEDS["admin"])):
+            if who == "engineer" and name not in refused:
+                continue  # may really run, and the other tests cover it
+            reply = client.request(name.split()[0], path.replace("{", "").replace("}", ""), json={},
+                                   headers={"Authorization": f"Bearer {token(who)}"})
+            assert (reply.status_code == 403) == (name in refused), (who, name, reply.status_code)
+
+
+def test_every_endpoint_is_documented(client):
+    text = (Path(__file__).parents[1] / "docs/api-contract.md").read_text(encoding="utf-8")
+    documented = {f"{m} {re.sub('{[^}]*}', '{}', p)}" for m, p in re.findall(r"`(GET|POST|PATCH|DELETE) (/[^` ?]*)`", text)}
+    assert endpoints(client).keys() == documented
+
+
+def test_managing_users(call):
+    path = f"/users/{USERS['operator']}"
+    people = {u["id"]: u for u in call("admin", "GET", "/users")["items"]}
+    assert people[USERS["operator"]]["role"] == "operator" and people[USERS["admin"]]["is_active"]
+    call("operator", "GET", "/audit-logs", 403)
+    try:
+        call("admin", "PATCH", path, json={"role": "admin"})
+        call("operator", "GET", "/audit-logs")  # works from the next request, with the same sign-in
+        call("admin", "PATCH", path, json={"role": "operator", "is_active": False})
+        assert call("operator", "GET", "/me", 403)["code"] == "account_off"
+    finally:
+        call("admin", "PATCH", path, json={"role": "operator", "is_active": True})
+    assert call("operator", "GET", "/me")["role"] == "operator"
+    logged = [a["action"] for a in call("admin", "GET", "/audit-logs")["items"] if a["target_id"] == USERS["operator"]]
+    assert sorted(logged) == ["User account turned off", "User account turned on", "User role changed from admin to operator",
+                              "User role changed from operator to admin"]
+    for change in ({"role": "engineer"}, {"is_active": False}):
+        assert "your own" in call("admin", "PATCH", f"/users/{USERS['admin']}", 409, json=change)["message"]
+    call("admin", "PATCH", f"/users/{USERS['stranger']}", 404, json={"role": "engineer"})
+    call("admin", "PATCH", path, 422, json={"role": "owner"})
+    call("admin", "PATCH", "/users/1", 422, json={"role": "engineer"})
+
+
+def test_unexpected_errors_reveal_nothing(client, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(client.app.state.db, "select", broken)
+    quiet = TestClient(client.app, raise_server_exceptions=False)
+    reply = quiet.get("/api/v1/me", headers={"Authorization": f"Bearer {token('admin')}"})
+    assert reply.status_code == 500 and "secret" not in reply.text and reply.json()["error"]["request_id"]

@@ -120,3 +120,9 @@ Fixed rules give the same answer every time and can be explained to a supervisor
 
 ## 38. The database owns the workflow (2026-12-21)
 One function changes the status and refuses every step that is not allowed. The ticket still has no status of its own, as in decision 35.
+
+## 39. Operators only see their own inspections (2026-12-21)
+Before, every signed-in user could open every photo. Incidents and tickets stay shared, because a team works on them. See [security.md](security.md).
+
+## 40. The database writes the anomalies table (2026-12-21)
+A trigger copies the regions or moments when a result is saved. The backend cannot forget it, and an inspection and its anomalies cannot disagree.

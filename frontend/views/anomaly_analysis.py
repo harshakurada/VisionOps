@@ -14,8 +14,11 @@ from visionops.components import (
     table,
     verdict_controls,
 )
+from visionops.config import label
 from visionops.data import get_provider
 from visionops.video import replay_file, video_progress, video_result
+
+KINDS = {"region": "Area of a photo", "moment": "Moment of a video", "whole": "Whole picture"}
 
 provider = get_provider()
 page_header("Anomaly Analysis", "Look into an inspection and how its machine has scored over time.")
@@ -87,3 +90,14 @@ with st.container(border=True):
         charts.anomalies_by_machine(rows, "by_machine")
     else:
         empty_state("Nothing flagged", "No inspection has been flagged so far.")
+
+with st.container(border=True):
+    section("Every anomaly found", "One row for each unusual area of a photo, or unusual moment of a video")
+    found = load(provider.anomalies, "anomalies", "Loading anomalies")
+    if found:
+        table([{**a, "kind": KINDS[a["kind"]], "share": f"{a['area']:.2%}" if a.get("area") is not None else "-",
+                "checked": label(a["verdict"]) if a.get("verdict") else "Not yet"} for a in found],
+              {"inspection_id": "Inspection", "asset_name": "Machine", "kind": "Found", "score": "Score",
+               "share": "Share of picture", "checked": "Checked by a person", "created_at": "Time (UTC)"}, "anomalies")
+    else:
+        empty_state("Nothing found", "No inspection has been flagged so far.")

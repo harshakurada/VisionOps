@@ -42,8 +42,8 @@ def button(app: AppTest, text: str):
     return next(b for b in app.button if b.label == text)
 
 
-def test_there_are_thirteen_views():
-    assert len(VIEWS) == 13
+def test_there_are_fourteen_views():
+    assert len(VIEWS) == 14
 
 
 @pytest.mark.parametrize("state", PREVIEW_STATES)
@@ -167,6 +167,21 @@ def test_changing_the_technician_directory():
     assert not app.exception
     people = app.session_state["sample_store"].technicians
     assert people[-1]["name"] == "Simulated technician Z" and people[0]["is_active"] is False
+
+
+def test_changing_a_user():
+    app = open_view("access")
+    app.selectbox(key="role_SAMPLE-USR-1").select("engineer")
+    app.toggle(key="access_SAMPLE-USR-1").set_value(False)
+    button(app, "Save user").click().run()
+    assert not app.exception
+    person = app.session_state["sample_store"].users[0]
+    assert (person["role"], person["is_active"]) == ("engineer", False)
+
+
+def test_the_api_list_comes_from_the_backend(monkeypatch):
+    app = live_view(monkeypatch, "access")
+    assert next(m for m in app.metric if m.label == "Endpoints").value == "2"
 
 
 def test_creating_and_switching_a_rule():
@@ -411,6 +426,16 @@ def inspection_reply(request: httpx.Request) -> httpx.Response:
         row = {"id": "INC-0001", "title": "Crack", "severity": "high", "status": "new", "asset_name": "Line 1",
                "created_at": RUN["created_at"], "events": [], "tickets": []}
         return httpx.Response(200, json=row if path.endswith("1") else {"items": [row]})
+    if path == "anomalies":
+        return httpx.Response(200, json={"items": [
+            {"id": 1, "inspection_id": "INS-0001", "asset_name": "Line 1", "kind": "region", "score": 0.8, "area": 0.03,
+             "verdict": None, "created_at": "2026-01-01T00:00:00+00:00"}]})
+    if path == "openapi.json":
+        return httpx.Response(200, json={"paths": {"/api/v1/me": {"get": {"summary": "Me"}},
+                                                   "/api/v1/users": {"get": {"summary": "Users"}}}})
+    if path == "users":
+        return httpx.Response(200, json={"items": [{"id": "u1", "name": "A", "role": "admin", "is_active": True,
+                                                    "created_at": "2026-01-01T00:00:00+00:00"}]})
     if path == "technicians":
         return httpx.Response(200, json={"items": [{"id": "TEC-0001", "name": "Simulated technician A", "skills": ["bottle"],
                                                     "max_open": 3, "is_active": True, "open_jobs": 0}]})

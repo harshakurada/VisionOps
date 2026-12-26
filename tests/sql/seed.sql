@@ -3,9 +3,9 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0000-00000000000c', 'operator@example.test', '{}');
 update public.profiles set role = 'engineer' where name = 'Test Engineer';
 insert into public.assets (id, name, category) values ('AST-9001', 'Test machine', 'bottle');
-insert into public.inspections (id, asset_id, source, status, score, threshold, is_anomaly) values
-  ('INS-9001', 'AST-9001', 'image', 'completed', 0.9, 0.5, true),
-  ('INS-9002', 'AST-9001', 'image', 'completed', 0.1, 0.5, false);
+insert into public.inspections (id, asset_id, source, status, score, threshold, is_anomaly, created_by) values
+  ('INS-9001', 'AST-9001', 'image', 'completed', 0.9, 0.5, true, '00000000-0000-0000-0000-00000000000c'),
+  ('INS-9002', 'AST-9001', 'image', 'completed', 0.1, 0.5, false, '00000000-0000-0000-0000-00000000000c');
 insert into public.agent_runs (id, goal, status) values ('RUN-9001', 'Test goal', 'waiting_approval');
 insert into public.agent_steps (run_id, step_no, tool, status) values
   ('RUN-9001', 2, 'propose_incident', 'waiting_approval'), ('RUN-9001', 1, 'get_inspection', 'completed');

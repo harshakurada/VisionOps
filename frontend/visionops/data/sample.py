@@ -65,6 +65,10 @@ class SampleStore:
             {"name": "Sample rule: flagged", "priority": "medium", "min_score": 0.0, "min_flagged": 1},
             {"name": "Sample rule: repeated", "priority": "high", "min_score": 0.0, "min_flagged": 3}]
 
+        self.users = [
+            {"id": f"SAMPLE-USR-{i}", "name": f"Sample {role}", "role": role, "is_active": True, "created_at": ago(days=20)}
+            for i, role in enumerate(["admin", "engineer", "operator"], 1)]
+
         self.incidents = []
         for i, (title, severity, status) in enumerate([
             ("Surface mark needs review", "medium", "awaiting_approval"),
@@ -179,6 +183,14 @@ class SampleProvider:
 
     def inspection(self, inspection_id):
         return self._find(self.store.inspections, inspection_id)
+
+    def anomalies(self):
+        return self._read([{"id": r["id"], "inspection_id": r["id"], "asset_name": r["asset_name"], "kind": "whole",
+                            "score": r["score"], "area": None, "created_at": r["created_at"],
+                            "verdict": r.get("verdict")} for r in self.store.inspections if r["is_anomaly"]])
+
+    def users(self):
+        return self._read(self.store.users)
 
     def videos(self):
         return self._read([])  # made from real dataset images, so there is nothing to sample
@@ -335,6 +347,10 @@ class SampleProvider:
                         "asset_name": incident["asset_name"], "inspection_id": incident["inspection_id"],
                         "description": description, "sources": []}})
         self.update_incident(incident_id, {"status": "awaiting_approval"})
+
+    def update_user(self, user_id, payload):
+        self._find(self.store.users, user_id).update(payload)
+        self.store.log("User changed", user_id)
 
     def create_technician(self, payload):
         self.store.technicians.append({**payload, "id": f"SAMPLE-TEC-{len(self.store.technicians) + 1}",

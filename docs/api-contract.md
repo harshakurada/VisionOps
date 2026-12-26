@@ -7,6 +7,8 @@ The backend provides these replies. Base path: `/api/v1`. Every request carries 
 - Lists: `{"items": [...]}`
 - Times: ISO 8601 in UTC, such as `2026-12-15T10:30:00+00:00`
 - Errors: `{"error": {"code": "...", "message": "...", "request_id": "..."}}`. The message is shown to the user.
+- Error status: 401 not signed in, 403 not allowed, 404 not found or not yours, 409 not possible now, 413 too large, 422 invalid input, 503 a service is not available
+- Inspections, their pictures, frames and anomalies: operators only get their own. See [security.md](security.md)
 - `heatmap_url`: a path below the base path that needs the same login, or `null`
 
 ## Reads
@@ -18,6 +20,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /dashboard/summary` | `machines`, `active_incidents`, `anomalies`, `pending_maintenance`, `resolved_incidents`, `severity` (name to count), `daily` (`date`, `normal`, `anomalous`), `activity` (audit entries) |
 | `GET /assets` | `id`, `name`, `category`, `location` |
 | `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `verdict` (`confirmed`, `false_alarm` or `null`), `heatmap_url` |
+| `GET /anomalies` | `id`, `inspection_id`, `asset_id`, `asset_name`, `kind` (`region`, `moment` or `whole`), `score`, `x`, `y`, `width`, `height`, `area`, `start_ms`, `end_ms`, `verdict`, `created_at`. Filters: `inspection_id`, `asset_id` |
 | `GET /inspections/{id}` | the same, plus `latency_ms`, `details` (`distance`, `distance_threshold`, `above_normal`, `normal_images`, `regions`) and `model` (`method`, `category`, `dataset`, `metrics`). Each region has `x`, `y`, `width`, `height`, `area` as shares of the image, and `score`. |
 | `GET /inspections/{id}/frames` | for videos, per checked frame: `timestamp_ms`, `score`, `is_anomaly`, `latency_ms`, `has_picture`, `details` (as for a photo, plus `truth` for replay videos) |
 | `GET /inspections/{id}/frames/{ms}/file` | A JPEG heatmap. Only flagged frames have one |
@@ -39,8 +42,8 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /technicians` | `id`, `name`, `skills`, `max_open`, `is_active`, `open_jobs` |
 | `GET /priority-rules` | `name`, `priority`, `min_score`, `min_flagged` |
 | `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured metric, such as `image_auroc`, `image_precision`, `image_recall`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `latency_ms` |
-| `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` |
-
+| `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` (admin) |
+| `GET /users` | `id`, `name`, `role`, `is_active`, `created_at` (admin) |
 | `GET /datasets` | `id`, `name`, `license`, `license_url`, `source_url`, `citation`, `summary`, `prepared_at` |
 | `GET /datasets/{id}/stats` | `category`, `split`, `label`, `defect_type`, `images` |
 | `GET /datasets/{id}/images` | `total`, and per image `id`, `category`, `path`, `filename`, `split`, `official_split`, `label`, `defect_type`, `mask_share`, `width`, `height`, `bytes`, `sha256`, `problems`. Filters: `category`, `split`, `label`, `defect_type`, `limit`, `offset` |
@@ -57,6 +60,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `POST /incidents/{id}/proposal` | `description`. Asks for approval of a ticket written by a person. Returns `approval_id`. |
 | `POST /inspections/{id}/verdict` | `verdict` (`confirmed` or `false_alarm`). Returns `incident_id`, and `run_id` if a rule started the agent. |
 | `POST /technicians` | `name`, `skills`, `max_open` (admin) |
+| `PATCH /users/{id}` | any of `name`, `role` (`operator`, `engineer`, `admin`), `is_active` (admin). Not your own role or access |
 | `PATCH /technicians/{id}` | any of `name`, `skills`, `max_open`, `is_active` (admin) |
 | `POST /approvals/{id}/decision` | `decision` (`approved` or `rejected`), `reason`. Returns `created_id`, the ticket or incident it created. |
 | `POST /automations` | `name`, `trigger`, `min_score`, `action`, `is_enabled` |

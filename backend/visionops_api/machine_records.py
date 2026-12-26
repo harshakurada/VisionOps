@@ -67,8 +67,11 @@ def describe_incident(row: dict) -> dict:
     return {"kind": "incident", "id": row["id"], "title": f"Incident {row['id']}", "page": None, "text": text}
 
 
-def find(db, question: str, asset_id: str | None) -> tuple[list[dict], dict | None, list[str]]:
-    """Returns the records as sources, the machine they belong to, and notes for the user."""
+def find(db, question: str, asset_id: str | None, allowed: dict) -> tuple[list[dict], dict | None, list[str]]:
+    """Returns the records as sources, the machine they belong to, and notes for the user.
+
+    `allowed` limits the inspections to those the person may see.
+    """
     assets = db.select("assets", select="id,name,category,location", order="name", limit=500)
     inspections, incidents, notes = [], [], []
     asked = sorted({f"{kind.upper()}-{number}" for kind, number in ID.findall(question)})
@@ -76,7 +79,7 @@ def find(db, question: str, asset_id: str | None) -> tuple[list[dict], dict | No
         if record.startswith("AST"):
             rows = [a for a in assets if a["id"] == record]
         elif record.startswith("INS"):
-            rows = db.select("inspections", select=INSPECTION, id=f"eq.{record}", limit=1)
+            rows = db.select("inspections", select=INSPECTION, id=f"eq.{record}", limit=1, **allowed)
             inspections += rows
         else:
             rows = db.select("incidents", select=INCIDENT, id=f"eq.{record}", limit=1)
@@ -97,21 +100,23 @@ def find(db, question: str, asset_id: str | None) -> tuple[list[dict], dict | No
     if not asset:
         return [], None, notes
 
-    summary, flagged, reported = history(db, asset)
+    summary, flagged, reported = history(db, asset, allowed)
     inspections += [r for r in flagged if r["id"] not in {i["id"] for i in inspections}]
     incidents += [r for r in reported if r["id"] not in {i["id"] for i in incidents}]
     return ([summary, *(describe_inspection(with_asset_name(r)) for r in inspections[:4]),
              *(describe_incident(with_asset_name(r)) for r in incidents[:4])], asset, notes)
 
 
-def history(db, asset: dict) -> tuple[dict, list[dict], list[dict]]:
+def history(db, asset: dict, allowed: dict | None = None) -> tuple[dict, list[dict], list[dict]]:
     """A summary of one machine as a source, its newest flagged inspections and its newest incidents."""
     mine, newest = {"asset_id": f"eq.{asset['id']}"}, {"order": "created_at.desc"}
-    total = db.page("inspections", select="id", limit=1, **mine)["total"]
-    flagged = db.page("inspections", select=INSPECTION, limit=3, is_anomaly="is.true", **mine, **newest)
+    allowed = allowed or {}
+    total = db.page("inspections", select="id", limit=1, **mine, **allowed)["total"]
+    flagged = db.page("inspections", select=INSPECTION, limit=3, is_anomaly="is.true", **mine, **newest, **allowed)
     reported = db.page("incidents", select=INCIDENT, limit=4, **mine, **newest)
     text = (f"{asset['name']} ({asset['id']}) makes: {asset['category'].replace('_', ' ')}. "
-            f"Location: {asset['location'] or 'not given'}. It has {total} saved inspections, and "
+            f"Location: {asset['location'] or 'not given'}. It has {total} saved inspections"
+            f"{' that this person may see' if allowed else ''}, and "
             f"{flagged['total']} of them were flagged. It has {reported['total']} recorded incidents.")
     if not reported["total"]:
         text += " No maintenance history is recorded for it."

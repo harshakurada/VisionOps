@@ -32,6 +32,7 @@ PAGES = {
     "Operations": [
         ("incidents", "Incident Management", "build"),
         ("audit", "Audit Logs", "history"),
+        ("access", "Users and API", "admin_panel_settings"),
     ],
 }
 

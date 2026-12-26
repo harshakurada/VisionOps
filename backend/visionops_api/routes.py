@@ -38,7 +38,11 @@ def me(user: AnyUser):
 
 @router.get("/dashboard/summary")
 def dashboard(request: Request, user: AnyUser):
-    return db(request).call("dashboard_summary")
+    data = db(request).call("dashboard_summary")
+    if user.role != "admin":  # the audit log is for admins, so others only get their own entries
+        data["activity"] = db(request).select("audit_logs", select="created_at,actor,action,target_id",
+                                              actor_id=f"eq.{user.id}", order="created_at.desc,id.desc", limit=6)
+    return data
 
 
 # Machines -------------------------------------------------------------------

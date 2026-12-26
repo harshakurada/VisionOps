@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, Path, Request, Response, UploadFile
 
 from visionops_data.store import NotPrepared
 
-from .auth import AnyUser
+from .auth import AnyUser, own_only
 from .errors import Problem
 from .inspection_routes import MAX_BYTES, active_model, checked_photo, described, run_model
 from .routes import db
@@ -115,8 +115,13 @@ def inspect_video(
     return {"id": new_id, "status": "processing"}
 
 
+def check_owner(request: Request, inspection_id: str, user) -> None:
+    db(request).one("inspections", "inspection", id=f"eq.{inspection_id}", select="id", **own_only(user))
+
+
 @router.get("/inspections/{inspection_id}/frames")
 def frames(request: Request, inspection_id: RecordId, user: AnyUser):
+    check_owner(request, inspection_id, user)
     rows = db(request).select("inspection_frames", select=FRAME, inspection_id=f"eq.{inspection_id}",
                               order="timestamp_ms", limit=500)
     return {"items": [{"has_picture": bool(row.pop("heatmap_path")), **row} for row in rows]}
@@ -125,6 +130,7 @@ def frames(request: Request, inspection_id: RecordId, user: AnyUser):
 @router.get("/inspections/{inspection_id}/frames/{timestamp_ms}/file")
 def frame_file(request: Request, inspection_id: RecordId, user: AnyUser,
                timestamp_ms: Annotated[int, Path(ge=0, le=600_000)]):
+    check_owner(request, inspection_id, user)
     row = db(request).one("inspection_frames", "frame", inspection_id=f"eq.{inspection_id}",
                           timestamp_ms=f"eq.{timestamp_ms}", select="heatmap_path")
     if not row["heatmap_path"]:

@@ -37,6 +37,12 @@ class IncidentChanges(Body):
     note: str = Field("", max_length=1000)
 
 
+class UserChanges(Body):
+    name: str = Field(None, min_length=1, max_length=120)
+    role: Literal["operator", "engineer", "admin"] = None
+    is_active: bool = None
+
+
 class Verdict(Body):
     verdict: Literal["confirmed", "false_alarm"]
 
