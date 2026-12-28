@@ -70,3 +70,9 @@
 - Every chart says whether its numbers are measured or illustrative, and how many records they come from.
 - Found and fixed while testing: Supabase sends at most 1000 rows at a time without a warning, so long ranges would have been counted too low.
 - Not tested: a range with thousands of records on the real Supabase project.
+
+## 2026-12-28: Module 10, integration and deployment
+- Checked each part of the system: the screens, API, vision, search, agent, automation and storage were already connected.
+- Added a system check that really uses each service on the live site, a backup with a tested restore, and one test that follows a defect from photo to resolved incident.
+- Wrote the deployment guide with the recovery plan and limits.
+- Not done yet: the test of the live application. Its results go into deployment.md.

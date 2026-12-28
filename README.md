@@ -2,21 +2,23 @@
 
 An agentic, multimodal platform for industrial inspection and maintenance. Final-year AIML project.
 
-It will combine anomaly detection on product images, answers grounded in maintenance manuals, and an agent that proposes maintenance tickets for a person to approve.
+It combines anomaly detection on product images, answers grounded in maintenance manuals, and an agent that proposes maintenance tickets for a person to approve.
 
 ## Status
 
 | Part | State |
 | --- | --- |
 | Architecture | Done: [docs/architecture.md](docs/architecture.md) |
-| Frontend, 14 screens | Working prototype with labelled sample data |
+| Frontend, 14 screens | Built and connected to the backend. Shows labelled sample data without secrets |
 | Backend API, database, login, users | Built and tested. [Setup](docs/setup.md), [API](docs/api-contract.md), [security](docs/security.md) |
 | Datasets (MVTec AD, VisA) | Pipeline and Datasets page built: [docs/datasets.md](docs/datasets.md) |
 | Anomaly detection (PatchCore, PaDiM) | Built: [method](docs/vision-model.md), [measured results](docs/model-report.md) |
 | Video and webcam inspection | Built: [how it works](docs/video.md), [measured results](docs/video-report.md) |
 | Manuals, semantic search, assistant | Built: [how it works](docs/knowledge.md), [measured search results](docs/search-report.md) |
-| Incident investigation agent | Built: [how it works](docs/agent.md). Not yet tried with the real language model |
+| Incident investigation agent | Built: [how it works](docs/agent.md). Its quality with the real language model is not measured yet |
 | Maintenance workflow, technicians, automation rules | Built: [how it works](docs/workflow.md) |
+| Analytics dashboard and reports | Built |
+| Integration, system check, backups | Built: [deployment, recovery and limits](docs/deployment.md). The live test is recorded there |
 
 Without its secrets, the app shows made-up records whose IDs start with `SAMPLE`. Buttons that need a model are turned off, and model metrics are never sampled.
 

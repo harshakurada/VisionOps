@@ -75,6 +75,12 @@ class ApiProvider:
     def users(self):
         return self._items("users")
 
+    def check_system(self, part):
+        return self._send("POST", f"system/checks/{part}")
+
+    def backup(self) -> bytes:
+        return self._request("GET", "backup").content
+
     def api_endpoints(self):
         """What the running backend offers, from its own description."""
         paths = self._send("GET", "openapi.json").get("paths", {})

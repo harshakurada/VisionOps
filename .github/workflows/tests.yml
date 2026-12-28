@@ -81,6 +81,12 @@ jobs:
           set -o pipefail
           pytest $STUCK -q -rs -s tests/test_hosting.py 2>&1 | tee out.txt
           echo "::notice::Whole website: $(grep -E '^(Memory|Timing)' out.txt | tr '\n' ' ') $(tail -1 out.txt)"
+      - name: Test one defect from photo to resolved incident
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest $STUCK -q -rs tests/test_workflow.py 2>&1 | tee out.txt
+          echo "::notice::End to end: $(tail -1 out.txt)"
       - if: failure()
         run: python -c "$SHOW_FAILURE"
 

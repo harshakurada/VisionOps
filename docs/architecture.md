@@ -12,7 +12,7 @@ The module numbers below are from the original plan. The frontend was built firs
  +-----------------------------------------------+
  | STREAMLIT COMMUNITY CLOUD, one app            |
  |                                               |
- |  FRONTEND: Streamlit, 13 screens              |
+ |  FRONTEND: Streamlit, 14 screens              |
  |        |  local HTTP + your login token       |
  |        v                                      |      +------------------+
  |  BACKEND API: FastAPI                         |----->| Groq hosted LLM  |

@@ -8,7 +8,9 @@
 | Inspections, photos, heatmaps, video frames, anomalies | The person who made them, engineers and admins |
 | Incidents, tickets, investigations, approvals, notifications | Every signed-in user, because a team works on them |
 | Manuals, datasets, model results | Every signed-in user |
-| Audit log, user list | Admins |
+| Audit log, user list, system check, backups | Admins |
+
+A backup holds names, incidents and the audit log, so it must be kept private. It never holds conversations or passwords. Each download is written to the audit log.
 
 Asking for someone else's inspection gives "not found", so it does not even show that it exists. The assistant uses the same limit, so it cannot tell an operator what the pages hide.
 

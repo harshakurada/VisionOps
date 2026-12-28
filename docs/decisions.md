@@ -129,3 +129,9 @@ A trigger copies the regions or moments when a result is saved. The backend cann
 
 ## 41. Analytics are counted from records, and missing rates stay empty (2026-12-28)
 The backend sends the records and the page counts them, so every number can be traced to rows in the CSV files. A rate without records shows "-", never 0% or 100%. Operators' inspection numbers cover only their own inspections, as in decision 39.
+
+## 42. The system check uses each service for real (2026-12-28)
+A page that only says "connected" proves little. The check saves and reads a picture, repeats a published inspection, ranks two sentences, and gets a reply from Groq. It runs when an admin clicks, to save the free limits.
+
+## 43. Backups leave out conversations and photos (2026-12-28)
+Conversations are promised to be private, even from admins. Photos could be too large for the small server to pack. Both limits are written in the backup's own README.

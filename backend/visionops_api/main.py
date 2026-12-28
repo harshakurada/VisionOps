@@ -17,6 +17,7 @@ from .errors import Problem
 from .inspection_routes import router as inspection_router
 from .knowledge_routes import router as knowledge_router
 from .routes import router
+from .system_routes import router as system_router
 from .user_routes import router as user_router
 from .video_routes import router as video_router
 from .video_worker import VideoWorker
@@ -80,4 +81,5 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.include_router(workflow_router, prefix="/api/v1")
     app.include_router(user_router, prefix="/api/v1")
     app.include_router(analytics_router, prefix="/api/v1")
+    app.include_router(system_router, prefix="/api/v1")
     return app

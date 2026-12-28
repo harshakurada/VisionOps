@@ -63,8 +63,10 @@ The **Fit models** workflow on GitHub publishes the models. It only has to run a
 | View pages, run inspections, confirm detections, report incidents | Yes | Yes | Yes |
 | See inspections and their pictures | Own only | All | All |
 | Update incidents, propose tickets, decide approvals, assign technicians, add documents, start agent runs | No | Yes | Yes |
-| Add machines, change the technician directory, delete documents, load datasets and models, manage rules and users, view audit logs | No | No | Yes |
+| Add machines, change the technician directory, delete documents, load datasets and models, manage rules and users, view audit logs, check the system, download backups | No | No | Yes |
 
 ## Deployment
 
 Every push runs the tests. Streamlit updates the app from `main` by itself, so check that the tests are green before merging. After a backend change, reboot the app from its menu so it loads the new code.
+
+Everything else about hosting, backups, recovery and limits is in [deployment.md](deployment.md).

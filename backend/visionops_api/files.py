@@ -1,5 +1,6 @@
 """Keeps inspected photos and heatmaps in a private Supabase storage bucket."""
 import logging
+import uuid
 
 import httpx
 
@@ -28,6 +29,17 @@ class FileStore:
                 log.error("File storage error %s: %s", response.status_code, response.text[:300])
                 raise Problem(503, "storage_error", "The photo could not be saved. Check that the newest database "
                                                     "script from the setup guide has been run.")
+
+    def check(self, content: bytes) -> None:
+        """Saves a test picture, always under the same name, and reads it back."""
+        response = self._request("POST", "system-check.jpg", content=content,
+                                 headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
+        if response.is_error:
+            log.error("File storage error %s: %s", response.status_code, response.text[:300])
+            raise Problem(503, "storage_error", "A test picture could not be saved. Check that 003_vision.sql was run.")
+        # A new address each time, so that no cache can answer with an older picture
+        if self._request("GET", f"system-check.jpg?t={uuid.uuid4().hex}").content != content:
+            raise Problem(503, "storage_error", "The test picture came back different from what was saved.")
 
     def read(self, name: str) -> bytes:
         response = self._request("GET", name)

@@ -746,3 +746,32 @@ def test_analytics_page_with_a_backend(monkeypatch):
     assert {m.label: m.value for m in app.metric}["Incidents reported"] == "0"
     next(m for m in app.multiselect if m.label == "Machines").select("AST-0002").run()
     assert not app.exception and asked[-1].get_list("asset_id") == ["AST-0002"] and asked[-1]["start"] < asked[-1]["end"]
+
+
+# The system check ----------------------------------------------------------
+
+def test_the_system_check_page(monkeypatch):
+    def reply(request):
+        part = request.url.path.rpartition("/")[2]
+        if "/system/checks/" not in request.url.path:
+            return httpx.Response(200, content=b"PK") if part == "backup" else inspection_answers(request)
+        if part == "storage":
+            return httpx.Response(503, json={"error": {"message": "Storage is down.", "request_id": "r"}})
+        return httpx.Response(200, json={"part": part, "state": "attention" if part == "agent" else "working",
+                                         "detail": f"About {part}", "milliseconds": 5,
+                                         "checked_at": "2026-01-01T00:00:00+00:00"})
+
+    inspection_answers = inspection_reply
+    monkeypatch.setitem(globals(), "inspection_reply", reply)
+    app = live_view(monkeypatch, "access")
+    button(app, "Check all services").click().run()
+    assert not app.exception and [w.value for w in app.warning] == ["5 of 7 services are working."]
+    shown = [t.value for t in app.text]
+    assert "Picture storage: Storage is down." in shown and "Investigation agent: About agent" in shown
+    button(app, "Prepare backup").click().run()
+    assert not app.exception and app.session_state["backup"][1] == b"PK"
+
+
+def test_the_system_check_needs_the_backend():
+    app = open_view("access")
+    assert button(app, "Check all services").disabled and button(app, "Prepare backup").disabled
