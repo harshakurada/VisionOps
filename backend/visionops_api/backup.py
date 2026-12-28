@@ -85,7 +85,7 @@ def insert(table: str, rows: list[dict]) -> str:
     names = ", ".join(f'"{c}"' for c in columns)
     # A new project already has the first technicians, so an admin's changes to them are put back
     clash = ("(id) do update set name = excluded.name, skills = excluded.skills, max_open = excluded.max_open, "
-             "is_active = excluded.is_active where not exists (select 1 from public.audit_logs)"
+             "is_active = excluded.is_active, created_at = excluded.created_at where not exists (select 1 from public.audit_logs)"
              if table == "technicians" else "do nothing")
     return (f"insert into public.{table} ({names}) overriding system value select {values}\n"
             f"from json_populate_recordset(null::public.{table}, {quoted(rows)}) r on conflict {clash};\n")
