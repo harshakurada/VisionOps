@@ -45,6 +45,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `GET /experiments` | `dataset`, `method`, `category`, `seed`, `commit_sha`, and any measured metric, such as `image_auroc`, `image_precision`, `image_recall`, `image_f1`, `pixel_auroc`, `pixel_aupro`, `latency_ms` |
 | `GET /audit-logs` | `created_at`, `actor`, `action`, `target_id` (admin) |
 | `GET /users` | `id`, `name`, `role`, `is_active`, `created_at` (admin) |
+| `GET /backup` | A ZIP with the records and the SQL files that restore them (admin). See [deployment.md](deployment.md) |
 | `GET /datasets` | `id`, `name`, `license`, `license_url`, `source_url`, `citation`, `summary`, `prepared_at` |
 | `GET /datasets/{id}/stats` | `category`, `split`, `label`, `defect_type`, `images` |
 | `GET /datasets/{id}/images` | `total`, and per image `id`, `category`, `path`, `filename`, `split`, `official_split`, `label`, `defect_type`, `mask_share`, `width`, `height`, `bytes`, `sha256`, `problems`. Filters: `category`, `split`, `label`, `defect_type`, `limit`, `offset` |
@@ -75,6 +76,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | `DELETE /documents/{id}` | nothing (admin) |
 | `POST /search` | `query`, optional `document_id` and `limit`. Returns `items`: `title`, `page`, `content`, `similarity`. Uses no language model. |
 | `POST /assistant/ask` | `question`, optional `conversation_id` and `asset_id`. Returns `answer` (plain text), `conversation_id`, `model`, `answered` (`yes`, `partly` or `no`), `statements` (`text`, `sources`), `missing`, `removed`, `notes`, `searched_for`, `machine` and `citations` (`number`, `kind`, `id`, `title`, `page`, `text`). |
+| `POST /system/checks/{part}` | nothing (admin). Really uses one service: `database`, `storage`, `vision`, `knowledge`, `language_model`, `agent` or `automation`. Returns `part`, `state` (`working`, `attention` or `failed`), `detail`, `milliseconds`, `checked_at`. |
 | `POST /agent/runs` | `incident_id`. Returns `id` straight away. Follow it with `GET /agent/runs/{id}`. |
 | `POST /agent/runs/{id}/cancel` | nothing. Also withdraws a waiting approval. |
 

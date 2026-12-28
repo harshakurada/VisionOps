@@ -1,5 +1,6 @@
 """Runs the API against a real Postgres and PostgREST. GitHub Actions provides both."""
 import io
+import json
 import os
 import re
 import subprocess
@@ -8,6 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import httpx
 import numpy as np
@@ -22,7 +24,7 @@ from PIL import Image  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 sys.path.insert(0, str(Path(__file__).parent))
 from pdfs import make_pdf  # noqa: E402
-from visionops_api import analytics_routes  # noqa: E402
+from visionops_api import analytics_routes, backup  # noqa: E402
 from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
 from visionops_api.errors import Problem  # noqa: E402
@@ -1252,7 +1254,7 @@ NEEDS = {
                  "PATCH /incidents/{}", "POST /incidents/{}/proposal"},
     "admin": {"POST /assets", "POST /automations", "PATCH /automations/{}", "GET /audit-logs", "DELETE /documents/{}",
               "POST /datasets/{}/load", "POST /experiments/import", "POST /technicians", "PATCH /technicians/{}",
-              "GET /users", "PATCH /users/{}"}}
+              "GET /users", "PATCH /users/{}", "POST /system/checks/{}", "GET /backup"}}
 
 
 def endpoints(client) -> dict[str, str]:
@@ -1311,3 +1313,96 @@ def test_unexpected_errors_reveal_nothing(client, monkeypatch):
     quiet = TestClient(client.app, raise_server_exceptions=False)
     reply = quiet.get("/api/v1/me", headers={"Authorization": f"Bearer {token('admin')}"})
     assert reply.status_code == 500 and "secret" not in reply.text and reply.json()["error"]["request_id"]
+
+
+# The system check and the backup ----------------------------------------------
+
+def check(call, part) -> tuple[str, str]:
+    found = call("admin", "POST", f"/system/checks/{part}")
+    assert found["part"] == part and found["milliseconds"] >= 0 and found["checked_at"]
+    return found["state"], found["detail"]
+
+
+def test_the_system_check_uses_every_service(client, call, research, monkeypatch):
+    state = client.app.state
+    sample = {"path": "bottle/test/crack/0.png", "flagged": True}
+    publish(research, {**result("bottle", "check.npz"), "sample": sample})
+    call("admin", "POST", "/experiments/import")
+    before = psql("select count(*) from inspections").stdout
+    for part in ("database", "storage", "vision", "knowledge", "language_model"):
+        assert check(call, part)[0] == "working", (part, check(call, part))
+    assert psql("select count(*) from inspections").stdout == before
+
+    rule = call("admin", "POST", "/automations", 201, json={
+        "name": "Check", "trigger": "anomaly_detected", "min_score": 1, "action": "start_agent_run",
+        "is_enabled": True})["id"]
+    assert check(call, "automation")[0] == "working"
+    call("admin", "PATCH", f"/automations/{rule}", json={"is_enabled": False})
+    assert check(call, "automation")[0] == "attention"
+
+    publish(research, {**result("bottle", "check.npz"), "sample": {**sample, "flagged": False}})
+    assert check(call, "vision") == ("failed", "The bottle model gave a different verdict than published.")
+    monkeypatch.setattr(state, "llm", None)
+    assert check(call, "language_model") == ("failed", "GROQ_API_KEY is not in the app's secrets.")
+    monkeypatch.setattr(state.agent, "ready", False)
+    assert check(call, "agent")[0] == "failed"
+    monkeypatch.setattr(state, "files", FileStore(URL, "secret", httpx.MockTransport(
+        lambda r: httpx.Response(200, content=b"another picture"))))
+    assert check(call, "storage")[0] == "failed"
+    monkeypatch.setattr(state, "embedder", None)  # an error nobody expected
+    assert check(call, "knowledge") == (
+        "failed", "It stopped unexpectedly. The app's log in Streamlit has the details.")
+    monkeypatch.setattr(state, "db", Database("http://127.0.0.1:9", "k"))
+    # Without a database nobody can be recognised, so the page itself shows the error
+    assert call("admin", "POST", "/system/checks/database", 503)["code"] == "database_unavailable"
+
+
+def test_a_backup_can_be_restored_into_a_new_project(client, call, monkeypatch):
+    nasty = "Line 'x'; $$ drop table public.assets; -- \\ \" é"
+    kept = call("admin", "POST", "/assets", 201, json={"name": nasty, "category": "bottle"})["id"]
+    technician = call("admin", "GET", "/technicians")["items"][0]
+    call("admin", "PATCH", f"/technicians/{technician['id']}", json={"max_open": 7})
+    for name, value in (("PAGE", 7), ("STATEMENT", 2000), ("FILE", 20000)):  # so that everything is split
+        monkeypatch.setattr(backup, name, value)
+    headers = {"Authorization": f"Bearer {token('admin')}"}
+    pack = ZipFile(io.BytesIO(client.get("/api/v1/backup", headers=headers).content))
+    assert call("admin", "GET", "/audit-logs")["items"][0]["action"] == "Backup downloaded"
+    files = sorted(n for n in pack.namelist() if n.endswith(".sql"))
+    assert len(files) > 2 and "new Supabase project" in pack.read("README.txt").decode().replace("NEW", "new")
+    assert not {"conversations.json", "messages.json"} & set(pack.namelist())  # private, even from admins
+
+    root, address = Path(__file__).parents[1], os.environ["DATABASE_URL"]
+    copy = address.rpartition("/")[0] + "/restored"
+
+    def run(where: str, sql: str) -> str:
+        done = subprocess.run(["psql", where, "-qAt", "-v", "ON_ERROR_STOP=1"], input=sql, capture_output=True, text=True,
+                              encoding="utf-8")
+        assert done.returncode == 0, done.stderr[-2000:]
+        return done.stdout
+
+    run(address, "drop database if exists restored;")
+    run(address, "create database restored;")
+    stub = (root / "tests/sql/supabase_stub.sql").read_text(encoding="utf-8")
+    run(copy, re.sub(r"(?m)^create role .*$", "", stub))  # roles belong to the whole server
+    for script in sorted((root / "database/migrations").glob("*.sql")):
+        run(copy, script.read_text(encoding="utf-8"))
+    for _ in range(2):  # running the files twice must be safe
+        for name in files:
+            run(copy, pack.read(name).decode("utf-8"))
+
+    for table, order in backup.TABLES:
+        saved = json.loads(pack.read(f"{table}.json"))
+        found = json.loads(run(copy, f"select coalesce(json_agg(t order by {order}), '[]') from public.{table} t;"))
+        expected = [{k: None if k in backup.PEOPLE and v != USERS["admin"] else v for k, v in row.items()}
+                    for row in saved]  # only the admin has an account in the new project
+        assert saved and len(found) == len(expected), table
+        key = lambda row: json.dumps(row, sort_keys=True)  # noqa: E731
+        assert sorted(found, key=key) == sorted(expected, key=key), table
+    count = "select count(*) from public.anomalies;"
+    assert run(copy, count) == run(address, count) != "0\n"
+    assert json.loads(run(copy, f"select to_json(name) from public.assets where id = '{kept}';")) == nasty
+    fresh = run(copy, "insert into public.assets (name, category) values ('New', 'bottle') returning id;").strip()
+    highest = max(int(r["id"].split("-")[1]) for r in json.loads(pack.read("assets.json")))
+    assert int(fresh.split("-")[1]) == highest + 1  # continues after the restored machines
+    run(copy, "insert into public.audit_logs (actor, action) values ('a', 'b');")
+    run(address, "drop database restored;")

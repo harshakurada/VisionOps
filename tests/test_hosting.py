@@ -59,9 +59,10 @@ class Supabase(BaseHTTPRequestHandler):
         if self.headers["apikey"] != SECRET:
             return self.reply(401, b"{}")
         if self.path.startswith("/storage/v1/object/inspections/"):
+            name = self.path.partition("?")[0]
             if self.command == "POST":
-                self.saved[self.path] = content
-            return self.reply(200 if self.path in self.saved else 400, self.saved.get(self.path, b"{}"))
+                self.saved[name] = content
+            return self.reply(200 if name in self.saved else 400, self.saved.get(name, b"{}"))
         sent = {name: self.headers[name] for name in ("Prefer", "Content-Type") if self.headers[name]}
         answer = httpx.request(self.command, os.environ["POSTGREST_URL"] + self.path.removeprefix("/rest/v1"),
                                content=content, headers=sent, timeout=60)
@@ -80,13 +81,13 @@ def memory_gb(field: str) -> float:
     return int(status.split(f"{field}:")[1].split()[0]) / 1024 ** 2
 
 
-@pytest.fixture(scope="module")
-def site():
+def open_site(groq_key: str = "") -> AppTest:
+    """Starts the imitated Supabase and signs in to the website."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Supabase)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ.update(SUPABASE_URL=f"http://127.0.0.1:{server.server_port}", SUPABASE_SECRET_KEY=SECRET,
                       SUPABASE_PUBLISHABLE_KEY="sb_publishable_test")
-    os.environ.pop("GROQ_API_KEY", None)
+    os.environ["GROQ_API_KEY"] = groq_key
     app = AppTest.from_file(str(ROOT / "frontend/app.py"), default_timeout=300).run()
     app.text_input[0].input("a@b.test")
     app.text_input[1].input("pw")
@@ -94,6 +95,11 @@ def site():
     assert not app.exception, app.exception
     assert app.title[0].value == "Executive Dashboard"
     return app
+
+
+@pytest.fixture(scope="module")
+def site():
+    return open_site()
 
 
 @pytest.fixture(scope="module")
