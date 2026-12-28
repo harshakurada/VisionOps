@@ -243,6 +243,47 @@ class SampleProvider:
     def datasets(self):
         return self._read([])  # real datasets only, so there is nothing to sample
 
+    def analytics(self, start, end, asset_ids=()):
+        """The sample records in the shape of GET /analytics. Timings are made up like everything else here."""
+        self._read([])
+        empty, store = self.state == "Empty", self.store
+        category = {a["id"]: a["category"] for a in store.assets}
+
+        def kept(row: dict) -> bool:
+            return (start.isoformat() <= row["created_at"][:10] <= end.isoformat()
+                    and (not asset_ids or row.get("asset_id") in asset_ids))
+
+        def later(when: str, hours: float) -> str:
+            return (datetime.fromisoformat(when) + timedelta(hours=hours)).isoformat()
+
+        inspections = [{**r, "category": category.get(r["asset_id"]), "verdict": r.get("verdict"),
+                        "latency_ms": None, "method": None, "defect_type": None} for r in store.inspections]
+        reached = {"approved": 1, "assigned": 2, "in_progress": 3, "resolved": 4}
+        incidents = []
+        for n, r in enumerate(store.incidents):
+            stage = reached.get(r["status"], 0)
+            times = [later(r["created_at"], h) for h in (2 + n, 3 + n, 5 + n * 2, 20 + n * 3)]
+            incidents.append({key: r[key] for key in ("id", "asset_id", "asset_name", "severity", "status", "created_at")}
+                             | {"ticket_at": times[0] if stage >= 1 else None,
+                                "assigned_at": times[1] if stage >= 2 else None,
+                                "started_at": times[2] if stage >= 3 else None,
+                                "closed_at": times[3] if stage >= 4 else None})
+        asset_of = {r["id"]: r["asset_id"] for r in store.incidents}
+        runs = [{"id": r["id"], "trigger": "automation", "status": r["status"], "outcome": r.get("outcome"),
+                 "created_at": r["created_at"], "finished_at": None, "asset_id": asset_of.get(r["incident_id"])}
+                for r in store.agent_runs]
+        by_inspection = {r["id"]: r["asset_id"] for r in store.inspections}
+        automation = [{"rule_id": rule, "status": "started", "error": None, "created_at": r["created_at"],
+                       "agent_status": "completed", "asset_id": by_inspection.get(r["inspection_id"])}
+                      for rule, rows in store.automation_runs.items() for r in rows]
+        approvals = [{"id": a["id"], "action": a["action"], "status": a["status"], "created_at": a["created_at"],
+                      "decided_at": a.get("decided_at"), "incident_id": a["payload"]["incident_id"],
+                      "asset_id": a["payload"]["asset_id"]} for a in store.approvals]
+        found = {"inspections": inspections, "incidents": incidents, "agent_runs": runs,
+                 "automation_runs": automation, "approvals": approvals}
+        return {"start": start.isoformat(), "end": end.isoformat(), "asset_ids": list(asset_ids), "limit": 5000,
+                "truncated": [], **{k: [] if empty else [r for r in rows if kept(r)] for k, rows in found.items()}}
+
     def dashboard(self):
         self._read([])
         empty = self.state == "Empty"
@@ -310,7 +351,7 @@ class SampleProvider:
         approval = self._find(self.store.approvals, approval_id)
         if approval["status"] != "pending":
             raise ApiError("This request was already decided.")
-        approval.update(status=decision, reason=reason)
+        approval.update(status=decision, reason=reason, decided_at=datetime.now(timezone.utc).isoformat())
         self.store.log(f"Request {decision}", approval_id)
         if approval["run_id"]:
             self._find(self.store.agent_runs, approval["run_id"]).update(

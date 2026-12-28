@@ -126,3 +126,6 @@ Before, every signed-in user could open every photo. Incidents and tickets stay 
 
 ## 40. The database writes the anomalies table (2026-12-21)
 A trigger copies the regions or moments when a result is saved. The backend cannot forget it, and an inspection and its anomalies cannot disagree.
+
+## 41. Analytics are counted from records, and missing rates stay empty (2026-12-28)
+The backend sends the records and the page counts them, so every number can be traced to rows in the CSV files. A rate without records shows "-", never 0% or 100%. Operators' inspection numbers cover only their own inspections, as in decision 39.

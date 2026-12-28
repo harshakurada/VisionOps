@@ -64,3 +64,9 @@
 - Checked every requirement against the code. Most existed since Modules 1 and 2.
 - Found and fixed: operators could open each other's inspection photos, and the dashboard showed audit entries to people who may not read the audit log.
 - Added the anomalies table, user accounts in the app, and tests that every endpoint checks the role and is documented.
+
+## 2026-12-28: Module 9, analytics dashboard
+- Rebuilt Analytics and Research with six tabs: inspections, maintenance, the agent and automation, models, explainability, and a report to download.
+- Every chart says whether its numbers are measured or illustrative, and how many records they come from.
+- Found and fixed while testing: Supabase sends at most 1000 rows at a time without a warning, so long ranges would have been counted too low.
+- Not tested: a range with thousands of records on the real Supabase project.
