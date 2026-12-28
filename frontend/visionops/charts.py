@@ -46,6 +46,11 @@ def _ranked_bars(names, values, key: str, colors=None, digits: int = 0) -> None:
     _show(fig, key, 44 * len(values) + 24)
 
 
+def count_ticks(largest: float, most: int) -> dict:
+    """Axis steps for counts. Small counts step by 1, or rounding would print the same number twice."""
+    return {"dtick": 1} if largest <= most else {"nticks": most}
+
+
 def daily_inspections(daily: list[dict], key: str) -> None:
     """Inspections per day, split into normal and anomalous."""
     t, frame = tokens(), pd.DataFrame(daily)
@@ -58,7 +63,7 @@ def daily_inspections(daily: list[dict], key: str) -> None:
         )
     fig.update_layout(barmode="stack", hovermode="x unified")
     fig.update_xaxes(showgrid=False, tickformat="%d %b", nticks=7)
-    fig.update_yaxes(rangemode="tozero", nticks=5, tickformat="d")
+    fig.update_yaxes(rangemode="tozero", tickformat="d", **count_ticks((frame["normal"] + frame["anomalous"]).max(), 5))
     _show(fig, key, 280)
 
 
@@ -152,3 +157,81 @@ def video_timeline(frames: list[dict], threshold: float, key: str) -> None:
     fig.update_xaxes(showgrid=False, ticksuffix=" s", nticks=8)
     fig.update_yaxes(range=[0, 1.08], nticks=6)
     _show(fig, key, 280, right=76)
+
+
+# Analytics -------------------------------------------------------------------------------------------------------
+
+def bars(names: list[str], values: list[float], key: str, digits: int = 0, colors=None) -> None:
+    """Horizontal bars in the given order, the first at the top."""
+    _ranked_bars(list(reversed(names)), list(reversed(values)), key, digits=digits,
+                 colors=list(reversed(colors)) if colors else None)
+
+
+def stacked_days(daily: list[dict], series: list[tuple[str, str]], key: str) -> None:
+    """Records per day, stacked. series holds (field, name); the first gets the first colour, a third is grey."""
+    t, frame = tokens(), pd.DataFrame(daily)
+    colors = [*t["series"], t["neutral"]]
+    fig = go.Figure()
+    for (field, name), color in zip(series, colors):
+        fig.add_bar(
+            x=pd.to_datetime(frame["date"]), y=frame[field], name=name, width=0.6 * 86_400_000,
+            marker=dict(color=color, line=dict(color=t["surface"], width=1)),
+            hovertemplate="%{y} " + name.lower() + "<extra></extra>",
+        )
+    fig.update_layout(barmode="stack", hovermode="x unified")
+    fig.update_xaxes(showgrid=False, tickformat="%d %b", nticks=8)
+    fig.update_yaxes(rangemode="tozero", tickformat="d", **count_ticks(frame[[f for f, _ in series]].sum(axis=1).max(), 5))
+    _show(fig, key, 280)
+
+
+def machine_incidents(rows: list[dict], key: str) -> None:
+    """Incidents per machine, split into resolved, pending and rejected. Most incidents at the top."""
+    t = tokens()
+    names = [r["machine"] for r in rows]
+    fig = go.Figure()
+    for field, name, color in [("resolved", "Resolved", t["series"][0]), ("pending", "Pending", t["series"][1]),
+                               ("rejected", "Rejected", t["neutral"])]:
+        fig.add_bar(
+            y=names, x=[r[field] for r in rows], name=name, orientation="h", width=0.6,
+            marker=dict(color=color, line=dict(color=t["surface"], width=1)),
+            hovertemplate="%{x} " + name.lower() + "<extra></extra>",
+        )
+    fig.update_layout(barmode="stack", hovermode="y unified")
+    fig.update_xaxes(rangemode="tozero", tickformat="d", **count_ticks(max(r["incidents"] for r in rows), 6))
+    fig.update_yaxes(showgrid=False, autorange="reversed")
+    _show(fig, key, 34 * len(rows) + 70)
+
+
+def method_comparison(table: pd.DataFrame, key: str, digits: int = 3) -> None:
+    """One metric per category, one bar per method, side by side."""
+    t = tokens()
+    fig = go.Figure()
+    for method, color in zip(table.columns, t["series"]):
+        fig.add_bar(
+            y=table.index, x=table[method], name=str(method), orientation="h",
+            marker=dict(color=color, line=dict(color=t["surface"], width=1)),
+            hovertemplate=f"{method}: %{{x:.{digits}f}}<extra></extra>",
+        )
+    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.08, hovermode="y unified")
+    fig.update_xaxes(rangemode="tozero", nticks=6)
+    fig.update_yaxes(showgrid=False, autorange="reversed")
+    _show(fig, key, 36 * len(table) + 80)
+
+
+def score_ratios(rows: list[dict], key: str) -> None:
+    """How far each score was from its threshold. At 1.0 the score equals the threshold."""
+    t, frame = tokens(), pd.DataFrame(rows)
+    fig = go.Figure()
+    for flagged, name, color in [(False, "Looks normal", t["series"][0]), (True, "Flagged", t["series"][1])]:
+        part = frame[frame["is_anomaly"] == flagged]
+        if len(part):
+            fig.add_histogram(x=part["ratio"], name=name, marker=dict(color=color, line=dict(color=t["surface"], width=1)),
+                              xbins=dict(size=0.1), hovertemplate="%{y} inspections<extra>" + name + "</extra>")
+    fig.add_vline(x=1, line=dict(color=t["muted"], width=1.5, dash="6px,4px"))
+    fig.add_annotation(text="Threshold", x=1, y=1.0, yref="paper", xanchor="left", showarrow=False,
+                       font=dict(color=t["muted"]))
+    fig.update_layout(barmode="stack")
+    fig.update_xaxes(title_text="Score divided by the model's threshold", showgrid=False)
+    tallest = (frame["ratio"] // 0.1).value_counts().max()
+    fig.update_yaxes(rangemode="tozero", tickformat="d", **count_ticks(tallest, 5))
+    _show(fig, key, 260)

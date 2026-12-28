@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException
 
 from .agent import AgentWorker
 from .agent_routes import router as agent_router
+from .analytics_routes import router as analytics_router
 from .automation import Automation
 from .dataset_routes import router as dataset_router
 from .document_worker import DocumentWorker
@@ -78,4 +79,5 @@ def create_app(db, verifier, research=None, files=None, inspector=None, videos=N
     app.include_router(agent_router, prefix="/api/v1")
     app.include_router(workflow_router, prefix="/api/v1")
     app.include_router(user_router, prefix="/api/v1")
+    app.include_router(analytics_router, prefix="/api/v1")
     return app

@@ -18,6 +18,7 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 | Endpoint | Fields used |
 | --- | --- |
 | `GET /dashboard/summary` | `machines`, `active_incidents`, `anomalies`, `pending_maintenance`, `resolved_incidents`, `severity` (name to count), `daily` (`date`, `normal`, `anomalous`), `activity` (audit entries) |
+| `GET /analytics` | `start`, `end`, `asset_ids`, `limit`, `truncated` (kinds of record that reached the limit), `own_inspections_only`, and five lists: `inspections`, `incidents` (with `ticket_at`, `assigned_at`, `started_at`, `closed_at`), `agent_runs`, `automation_runs`, `approvals`. Filters: `start` and `end` (UTC dates, at most 366 days, the last 30 by default) and `asset_id` (repeat it for up to 20 machines) |
 | `GET /assets` | `id`, `name`, `category`, `location` |
 | `GET /inspections` | `id`, `created_at`, `asset_id`, `asset_name`, `source`, `status`, `score`, `threshold`, `is_anomaly`, `verdict` (`confirmed`, `false_alarm` or `null`), `heatmap_url` |
 | `GET /anomalies` | `id`, `inspection_id`, `asset_id`, `asset_name`, `kind` (`region`, `moment` or `whole`), `score`, `x`, `y`, `width`, `height`, `area`, `start_ms`, `end_ms`, `verdict`, `created_at`. Filters: `inspection_id`, `asset_id` |
@@ -82,6 +83,6 @@ On the dashboard, `daily` and `anomalies` cover the last 14 days. `severity` cou
 - Severity: `low`, `medium`, `high`, `critical`
 - Incident status: `new`, `under_investigation`, `awaiting_approval`, `approved`, `assigned`, `in_progress`, `resolved`, `rejected`
 
-Lists return the newest 500 records. `GET /health` needs no login. `GET /me` returns `id`, `name` and `role`.
+Lists return the newest 500 records, and `GET /analytics` the newest 5000 of each kind. `GET /health` needs no login. `GET /me` returns `id`, `name` and `role`.
 
 The frontend checks input for convenience only. The backend checks everything again, including roles. See setup.md for who can do what.

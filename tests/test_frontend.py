@@ -3,6 +3,8 @@ import base64
 import io
 import json
 import sys
+import time
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -13,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 FRONTEND = Path(__file__).parents[1] / "frontend"
 sys.path.insert(0, str(FRONTEND))
 
+from visionops import analytics as an  # noqa: E402
 from visionops import auth  # noqa: E402
 from visionops.components import check_image  # noqa: E402
 from visionops.data.api import ApiProvider  # noqa: E402
@@ -51,7 +54,7 @@ def test_there_are_fourteen_views():
 def test_view_renders_in_every_state(view, state):
     app = open_view(view, state)
     assert len(app.title) == 1
-    if view not in ("research", "datasets"):  # these never show sample records
+    if view != "datasets":  # it never shows sample records
         assert any("Sample data" in i.value for i in app.info)
 
 
@@ -626,3 +629,120 @@ def test_a_running_investigation(monkeypatch):
     monkeypatch.setitem(RUN, "outcome", None)
     app = live_view(monkeypatch, "agents")
     assert any("Working" in c.value for c in app.caption)
+
+
+# Analytics page ------------------------------------------------------------
+
+def records() -> dict:
+    """Small records with answers that can be checked by hand."""
+    def seen(n, day, flagged, verdict=None, score=0.6, **more):
+        return {"id": f"INS-{n}", "asset_id": "AST-0001", "asset_name": "Line 1", "category": "bottle", "source": "image",
+                "status": "completed", "score": score, "threshold": 0.5, "is_anomaly": flagged, "verdict": verdict,
+                "latency_ms": 100 * n, "created_at": f"2026-12-0{day}T23:59:59+00:00", "defect_type": None,
+                "method": "PatchCore", **more}
+
+    def reported(n, status, **times):
+        return {"id": f"INC-{n}", "asset_id": "AST-0001", "asset_name": "Line 1", "severity": "high", "status": status,
+                "created_at": "2026-12-01T00:00:00+00:00",
+                **dict.fromkeys(("ticket_at", "assigned_at", "started_at", "closed_at")), **times}
+
+    def fired(status, agent_status=None, error=None):
+        return {"rule_id": "RUL-1", "status": status, "agent_status": agent_status, "error": error,
+                "created_at": "2026-12-01T00:00:00+00:00", "asset_id": "AST-0001"}
+
+    run = {"trigger": "manual", "outcome": None, "created_at": "2026-12-01T00:00:00+00:00", "finished_at": None,
+           "asset_id": "AST-0001"}
+    ask = {"action": "create_ticket", "incident_id": "INC-1", "asset_id": "AST-0001",
+           "created_at": "2026-12-01T00:00:00+00:00"}
+    return {
+        "start": "2026-12-01", "end": "2026-12-03", "asset_ids": [], "limit": 5000, "truncated": [],
+        "own_inspections_only": False,
+        "inspections": [
+            seen(1, 1, True, "confirmed", defect_type="crack"), seen(2, 1, True, "false_alarm"), seen(3, 3, True),
+            seen(4, 3, False, score=0.25), seen(5, 3, None, status="failed", score=None)],
+        "incidents": [
+            reported(1, "resolved", ticket_at="2026-12-01T01:00:00+00:00", closed_at="2026-12-01T10:00:00+00:00"),
+            reported(2, "assigned", ticket_at="2026-12-01T03:00:00+00:00"),
+            reported(3, "rejected", closed_at="2026-12-01T00:30:00+00:00")],
+        "agent_runs": [{**run, "id": f"RUN-{n}", "status": s} for n, s in
+                       enumerate(("completed", "waiting_approval", "failed", "running"))],
+        "automation_runs": [
+            fired("started", "completed"), fired("started", "failed"), fired("skipped", error="Groq is not set up."),
+            fired("skipped", error="Another rule already started the agent."), fired("started", "running")],
+        "approvals": [
+            {**ask, "id": "APR-1", "status": "approved", "decided_at": "2026-12-01T02:00:00+00:00"},
+            {**ask, "id": "APR-2", "status": "pending", "decided_at": None}]}
+
+
+def test_analytics_calculations():
+    data, first, last = records(), date(2026, 12, 1), date(2026, 12, 3)
+    assert [(d["normal"], d["anomalous"]) for d in an.anomalies_over_time(data["inspections"], first, last)] == [
+        (0, 2), (0, 0), (1, 1)]  # the day without records is there, and the failed inspection is not counted
+    reviews = an.review_counts(data["inspections"])
+    assert (reviews["inspections"], reviews["flagged"], reviews["unreviewed"], reviews["confirmed_share"]) == (4, 3, 1, 0.5)
+    assert an.known_defect_types(data["inspections"]) == [
+        {"category": "bottle", "defect_type": "crack", "images": 1, "flagged": 1}]
+    assert sorted(r["ratio"] for r in an.score_ratios(data["inspections"])) == [0.5, 1.2, 1.2, 1.2]
+    assert an.live_models(data["inspections"])[0]["median_latency_ms"] == 250
+    times = {t["stage"]: (t["incidents"], t["median_hours"]) for t in an.response_times(data["incidents"])}
+    assert times == {"Ticket approved": (2, 2), "Technician assigned": (0, None), "Work started": (0, None),
+                     "Resolved": (1, 10)}  # the rejected incident is left out
+    machine = an.by_machine(data["incidents"])[0]
+    assert (machine["incidents"], machine["resolved"], machine["pending"], machine["rejected"]) == (3, 1, 1, 1)
+    agent, auto = an.agent_summary(data["agent_runs"]), an.automation_summary(data["automation_runs"])
+    assert (agent["done"], agent["ended"]) == (2, 3) and (auto["counts"]["succeeded"], auto["judged"]) == (1, 3)
+    assert auto["reasons"] == [{"reason": "Groq is not set up.", "times": 1}]
+    decisions = an.approval_summary(data["approvals"])
+    assert (decisions["approval_rate"], decisions["median_decision_hours"]) == (1, 2)
+
+
+def test_analytics_never_fills_in_a_missing_rate():
+    empty = {k: [] if isinstance(v, list) else v for k, v in records().items()}
+    assert an.agent_summary([])["completion"] is None and an.automation_summary([])["success"] is None
+    assert an.approval_summary([])["approval_rate"] is None and an.review_counts([])["confirmed_share"] is None
+    text = an.report(empty, True, [], [])
+    assert "not enough records" in text and "Not measured yet" in text and "%" not in text
+
+
+def test_reports_say_what_kind_of_numbers_they_hold():
+    assert "Measured: every number" in an.report(records(), True, ["Line 1"], [])
+    assert "ILLUSTRATIVE ONLY" in an.report(records(), False, [], [])
+
+
+def test_analytics_page_with_a_backend(monkeypatch):
+    asked = []
+
+    def reply(request):
+        path = request.url.path.removeprefix("/api/v1/")
+        if path == "analytics":
+            asked.append(request.url.params)
+            return httpx.Response(200, json={**records(), "own_inspections_only": True, "truncated": ["incidents"]})
+        if path == "experiments":
+            scores = [("PaDiM", 0.9), ("PatchCore", 0.98)]
+            return httpx.Response(200, json={"items": [
+                {"dataset": "mvtec_ad", "method": m, "category": "bottle", "seed": 0, "commit_sha": "abc",
+                 "image_auroc": v} for m, v in scores]})
+        return httpx.Response(200, json={"items": [{"id": f"AST-000{n}", "name": f"Line {n}", "category": "bottle",
+                                                    "location": None} for n in (1, 2)]})
+
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=60)
+    monkeypatch.setenv("VISIONOPS_API_URL", "https://api.test/api/v1")
+    original = ApiProvider.__init__
+    monkeypatch.setattr(ApiProvider, "__init__", lambda self, url, token=None: original(
+        self, url, token, httpx.MockTransport(reply)))
+    app.session_state["access_token"], app.session_state["token_expires_at"] = "t", time.time() + 600
+    app.run()
+    app.switch_page("views/research.py").run()
+    assert not app.exception, app.exception
+    shown = {m.label: m.value for m in app.metric}
+    assert (shown["Flagged inspections"], shown["Incidents reported"], shown["Agent completion"],
+            shown["Automation success"], shown["Approval rate"]) == ("3", "3", "67%", "33%", "100%")
+    assert not any("Illustrative" in c.value for c in app.caption) and any("Measured" in c.value for c in app.caption)
+    assert any("only your own inspections" in i.value for i in app.info)
+    assert any("Only the newest 5000 records of incidents" in w.value for w in app.warning)
+    next(m for m in app.multiselect if m.label == "Incident severity").select("low").run()
+    text = " ".join(m.value for m in app.markdown)
+    assert "Only incidents of severity: Low." in text and "of the person who made this report" in text
+    assert {m.label: m.value for m in app.metric}["Incidents reported"] == "0"
+    next(m for m in app.multiselect if m.label == "Machines").select("AST-0002").run()
+    assert not app.exception and asked[-1].get_list("asset_id") == ["AST-0002"] and asked[-1]["start"] < asked[-1]["end"]

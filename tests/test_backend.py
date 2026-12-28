@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +22,7 @@ from PIL import Image  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 sys.path.insert(0, str(Path(__file__).parent))
 from pdfs import make_pdf  # noqa: E402
+from visionops_api import analytics_routes  # noqa: E402
 from visionops_api.auth import TokenVerifier  # noqa: E402
 from visionops_api.db import Database  # noqa: E402
 from visionops_api.errors import Problem  # noqa: E402
@@ -1187,6 +1189,61 @@ def test_the_dashboard_does_not_show_other_peoples_activity(call):
     assert call("admin", "GET", "/dashboard/summary")["activity"][0]["action"] == "Machine added"
     mine = call("operator", "GET", "/dashboard/summary")["activity"]
     assert mine and "Machine added" not in {a["action"] for a in mine}
+
+
+def test_analytics_counts_the_saved_records(client, call, agent, monkeypatch):
+    asset, other = add_machine(call, "Analytics line"), add_machine(call, "Other line")
+    own = add_inspection("INS-9301", asset)
+    theirs = add_inspection("INS-9302", asset, 0.2, False, owner="admin")
+    add_inspection("INS-9303", asset, age="40 days")
+    add_inspection("INS-9304", other)
+    rule = call("admin", "POST", "/automations", 201, json={
+        "name": "Analytics", "trigger": "anomaly_detected", "min_score": 0.5, "action": "start_agent_run",
+        "is_enabled": True})["id"]
+    try:
+        made = verify(call, own)
+        agent.worker.wait()
+    finally:
+        call("admin", "PATCH", f"/automations/{rule}", json={"is_enabled": False})
+    waiting = call("engineer", "GET", f"/agent/runs/{made['run_id']}")["approvals"][0]["id"]
+    call("engineer", "POST", f"/approvals/{waiting}/decision", json={"decision": "approved"})
+    for status in ("in_progress", "resolved"):
+        call("engineer", "PATCH", f"/incidents/{made['incident_id']}", json={"status": status, "note": "Done"})
+
+    path = f"/analytics?asset_id={asset}"
+    data = call("engineer", "GET", path)
+    assert {r["id"] for r in data["inspections"]} == {own, theirs} and not data["own_inspections_only"]
+    assert (data["inspections"][0]["asset_name"], data["inspections"][0]["category"]) == ("Analytics line", "screw")
+    [incident] = data["incidents"]
+    assert (incident["id"], incident["status"]) == (made["incident_id"], "resolved")
+    times = [incident[k] for k in ("created_at", "ticket_at", "assigned_at", "started_at", "closed_at")]
+    assert all(times) and times == sorted(times)
+    assert [(r["id"], r["trigger"]) for r in data["agent_runs"]] == [(made["run_id"], "automation")]
+    assert [(r["rule_id"], r["status"], r["agent_status"]) for r in data["automation_runs"]] == [
+        (rule, "started", "completed")]
+    assert [(r["id"], r["status"]) for r in data["approvals"]] == [(waiting, "approved")]
+    assert data["approvals"][0]["decided_at"] and data["truncated"] == []
+
+    mine = call("operator", "GET", path)
+    assert {r["id"] for r in mine["inspections"]} == {own} and mine["own_inspections_only"]
+    long_ago = (datetime.now(timezone.utc).date() - timedelta(days=60)).isoformat()
+    assert "INS-9303" in {r["id"] for r in call("engineer", "GET", f"{path}&start={long_ago}")["inspections"]}
+    both = call("engineer", "GET", f"{path}&asset_id={other}")["inspections"]
+    assert {r["id"] for r in both} == {own, theirs, "INS-9304"}
+
+    # Small pages give the same records, and a reached limit is reported
+    everything = call("engineer", "GET", "/analytics")
+    monkeypatch.setattr(analytics_routes, "PAGE", 2)
+    assert call("engineer", "GET", "/analytics") == everything
+    monkeypatch.setattr(analytics_routes, "LIMIT", 3)
+    short = call("engineer", "GET", "/analytics")
+    assert "inspections" in short["truncated"] and short["inspections"] == everything["inspections"][:3]
+
+
+@pytest.mark.parametrize("query", ["start=2026-02-02&end=2026-02-01", "start=2020-01-01&end=2026-01-01", "start=soon",
+                                   "asset_id=AST-0001,status.eq.x", "asset_id=x"])
+def test_bad_analytics_filters(call, query):
+    assert call("operator", "GET", f"/analytics?{query}", 422)["code"] == "invalid"
 
 
 # What each role is needed for. Everything else is open to every signed-in user.

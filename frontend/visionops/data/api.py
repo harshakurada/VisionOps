@@ -4,6 +4,7 @@ import httpx
 from .provider import ApiError
 
 UNREADABLE = "The server sent a reply this page could not read."
+KINDS = ("inspections", "incidents", "agent_runs", "automation_runs", "approvals")
 
 
 class ApiProvider:
@@ -133,6 +134,13 @@ class ApiProvider:
 
     def experiments(self):
         return self._items("experiments")
+
+    def analytics(self, start, end, asset_ids=()):
+        body = self._send("GET", "analytics", params={"start": start.isoformat(), "end": end.isoformat(),
+                                                       "asset_id": list(asset_ids)})
+        if not all(isinstance(body.get(k), list) for k in KINDS):
+            raise ApiError(UNREADABLE)
+        return body
 
     def audit_logs(self):
         return self._items("audit-logs")
